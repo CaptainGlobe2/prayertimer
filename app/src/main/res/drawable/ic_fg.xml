@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- crescent -->
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M61,28A26,26 0 1,0 61,80A29,29 0 0,1 61,28Z"/>
+    <!-- warm star -->
+    <path
+        android:fillColor="#FFFBBF24"
+        android:pathData="M73,37L75.2,41.8L80,44L75.2,46.2L73,51L70.8,46.2L66,44L70.8,41.8Z"/>
+</vector>
