@@ -20,12 +20,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      
       - name: Compute next version
         id: v
         run: |
-          LAST=$(git tag -l 'v[0-9]*' | sed 's/^v//' | sort -n | tail -1)
-          N=$(( ${LAST:-0} + 1 ))
+          LAST_TAG=$(git tag -l 'v[0-9]*' | sed 's/^v//' | sort -n | tail -1)
+          CURRENT_CODE=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+)$/\1/p' app/build.gradle | head -1)
+
+          TAG_VERSION=${LAST_TAG:-0}
+          GRADLE_VERSION=${CURRENT_CODE:-0}
+
+          N=$(( TAG_VERSION > GRADLE_VERSION ? TAG_VERSION : GRADLE_VERSION ))
+          N=$(( N + 1 ))
+
+          echo "Next release version: $N"
           echo "n=$N" >> "$GITHUB_OUTPUT"
+
 
       - name: Update version and create tag
         run: |
