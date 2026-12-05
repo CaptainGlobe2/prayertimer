@@ -478,20 +478,6 @@ public class M extends Activity {
         alertCard.addView(alertAction, aaLp);
         content.addView(alertCard);
 
-        // Reminders: switch on and customise right from the main screen
-        LinearLayout remCard = U.card(this);
-        remCard.setLayoutParams(U.rowLp(this, 14));
-        TextView remHdr = U.txt(this, "REMINDERS", 11f, U.TXT_MUTED, true);
-        remHdr.setLetterSpacing(0.08f);
-        remHdr.setPadding(U.dp(this, 16), U.dp(this, 14), U.dp(this, 16), 0);
-        remCard.addView(remHdr);
-        remCard.addView(switchRow("az", true, "At Azaan time", "Sounds when each azaan begins"));
-        remCard.addView(U.divider(this));
-        remCard.addView(switchRow("ri", true, "Before Iqamah", "Warns you before the jama'ah starts"));
-        riChipsRow = riChipRow();
-        remCard.addView(riChipsRow);
-        content.addView(remCard);
-
         // 4. Today's Timetable Card
         LinearLayout schedCard = U.card(this);
         schedCard.setPadding(U.dp(this, 8), U.dp(this, 14), U.dp(this, 8), U.dp(this, 8));
@@ -568,6 +554,20 @@ public class M extends Activity {
         tomorrowRow.addView(tomorrowTime);
         schedCard.addView(tomorrowRow);
         content.addView(schedCard);
+
+        // Reminders: switch on and customise right from the main screen
+        LinearLayout remCard = U.card(this);
+        remCard.setLayoutParams(U.rowLp(this, 14));
+        TextView remHdr = U.txt(this, "REMINDERS", 11f, U.TXT_MUTED, true);
+        remHdr.setLetterSpacing(0.08f);
+        remHdr.setPadding(U.dp(this, 16), U.dp(this, 14), U.dp(this, 16), 0);
+        remCard.addView(remHdr);
+        remCard.addView(switchRow("az", true, "At Azaan time", "Sounds when each azaan begins"));
+        remCard.addView(U.divider(this));
+        remCard.addView(switchRow("ri", true, "Before Iqamah", "Warns you before the jama'ah starts"));
+        riChipsRow = riChipRow();
+        remCard.addView(riChipsRow);
+        content.addView(remCard);
 
         // 5. Last Third of Night Card (optional)
         l3Card = U.card(this);
