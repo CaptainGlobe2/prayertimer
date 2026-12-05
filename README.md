@@ -13,11 +13,11 @@ The times are built directly into the app (`A.java`), based on the town's printe
 
 ## Features
 
-- Live next-prayer hero card with progress bar and active Iqamah window countdown.
+- Big countdown that follows the prayer: next azaan, then (once the azaan passes) its iqamah with the next azaan shown small, then the next azaan again.
 - Today's full Azaan + Iqamah schedule with color-coded prayer indicators.
 - Optional Last 1/3 of the night (Tahajjud) display and countdown reminder.
-- Pre-Azaan Clock app timer & color-coded notification countdown.
-- Post-Azaan Iqamah stopwatch notification & optional second timer.
+- Built-in reminders (no Clock app needed): at azaan time and a customizable number of minutes before iqamah, as a ringing alarm or a single beep.
+- Live pre-azaan and iqamah countdown notifications.
 - Auto Do Not Disturb around prayer times.
 - Adaptive home-screen widget (scales from a 1×1 next-prayer card to a full 5-prayer list).
 

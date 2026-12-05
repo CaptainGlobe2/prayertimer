@@ -5,10 +5,14 @@ import android.content.Context;
 import android.content.Intent;
 
 public class T extends BroadcastReceiver {
+    /** A reminder delivered later than this (inexact alarms, phone asleep) updates silently instead of ringing. */
+    private static final long STALE = 10 * 60000L;
+
     @Override public void onReceive(final Context c, Intent i) {
         M.ensureTimes(c);
         String a = i.getAction();
-        if (M.DISMISS.equals(a)) { M.dismissTimers(c); return; }
+        if (M.STOP.equals(a)) { M.stopAlert(c); return; }
+        if (M.TEST.equals(a)) { M.cancelNote(c); M.alert(c, "Test reminder", "Your prayer reminders will sound like this", M.col(2)); return; }
         if (M.MINUTE.equals(a)) { W.render(c); return; }
         long key = 0;
         if (M.EVT.equals(a)) {
@@ -22,23 +26,26 @@ public class T extends BroadcastReceiver {
             int p = i.getIntExtra("p", 0);
             boolean third = p == 5;
             long target = i.getLongExtra("t", 0), now = System.currentTimeMillis();
-            key = P.key(i.getLongExtra("e", now), k);
+            long fireAt = i.getLongExtra("e", now);
+            boolean fresh = now - fireAt < STALE;
+            key = P.key(fireAt, k);
+            long iqAt = third ? 0 : target + M.iq(c, p) * 60000L;
             if (k == 0) {
                 long left = target - now;
-                if (left >= 10000) {
-                    if (M.on(c, "tp", true)) {
-                        M.timer(c, n, (int) (left / 1000), 1);
-                        if (M.on(c, "dt", true)) M.armDismiss(c, 2, target + (third ? 10 : M.iq(c, p)) * 60000L + 2500);
-                    }
-                    if (M.on(c, "np", true))
-                        M.note(c, n, (third ? "Starts at " : "Azaan at ") + M.fmt(c, P.hm(target)), target, true, left + 60000, M.col(p));
-                }
+                if (left >= 10000 && (third || M.on(c, "np", true)))
+                    M.note(c, n, (third ? "Starts at " : "Azaan at ") + M.fmt(c, P.hm(target)), target, left, M.col(p));
             } else if (k == 1) {
-                int post = M.iq(c, p);
-                if (!third && M.on(c, "ip", false)) M.timer(c, n + " Iqamah", post * 60, 2);
-                if (!third && M.on(c, "ti", true))
-                    M.note(c, "Iqamah • " + n, "Iqamah at " + M.fmt(c, P.hm(target + post * 60000L)), target, false, target + post * 60000L - now, M.col(p));
+                if (!third && M.on(c, "ti", true) && iqAt > now)
+                    M.note(c, n + " Iqamah", "Iqamah at " + M.fmt(c, P.hm(iqAt)), iqAt, iqAt - now, M.col(p));
                 else M.cancelNote(c);
+                if (fresh && (third ? M.on(c, "l3r", false) : M.on(c, "az", true)))
+                    M.alert(c, third ? "Last third of the night" : n + " Azaan",
+                            third ? "It has started" : "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p));
+            } else if (k == 4) {
+                long left = iqAt - now;
+                if (fresh && left > 0 && M.beforeIq(c) > 0)
+                    M.alert(c, n + " Iqamah in " + Math.max(1, Math.round(left / 60000f)) + " min",
+                            "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p));
             } else if (k == 6) {
                 M.dndOn(c, target + M.val(c, "dnda", 35, 1, 120) * 60000L);
             } else if (k == 7) {

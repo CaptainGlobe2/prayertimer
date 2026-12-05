@@ -108,6 +108,44 @@ final class P {
         return new long[]{cur, nx, nt, pt};
     }
 
+    /** What the big countdown on screen is counting to. */
+    static final class Phase {
+        boolean iqamah;     // true between an azaan and its iqamah
+        int idx;            // prayer being counted to: the one awaiting iqamah, otherwise the next azaan
+        long azaan, iqamahAt; // times of prayer idx
+        int nextIdx;        // the next azaan
+        long nextAzaan;
+        long from;          // start of the current countdown, for the progress bar
+
+        long target() { return iqamah ? iqamahAt : azaan; }
+    }
+
+    /** After an azaan the countdown goes to its iqamah; after the iqamah it goes to the next azaan. */
+    static Phase phase(List<String> lines, long now, int[] iq) {
+        long[] s = state(lines, now);
+        int cur = (int) s[0], nx = (int) s[1];
+        long curAt = s[3];
+        if (curAt > now || curAt == 0) { // defensive: find the previous azaan on yesterday's row
+            LocalDate y = Instant.ofEpochMilli(now).atZone(Z).toLocalDate().minusDays(1);
+            curAt = at(y, row(lines, y)[5]);
+        }
+        long curIqamah = curAt + iq[cur] * 60000L;
+        Phase p = new Phase();
+        p.nextIdx = nx;
+        p.nextAzaan = s[2];
+        p.iqamah = now >= curAt && now < curIqamah;
+        p.idx = p.iqamah ? cur : nx;
+        p.azaan = p.iqamah ? curAt : s[2];
+        p.iqamahAt = p.azaan + iq[p.idx] * 60000L;
+        p.from = p.iqamah ? curAt : Math.min(curIqamah, now);
+        return p;
+    }
+
+    /** When the "before iqamah" reminder fires: never earlier than the azaan itself. */
+    static long beforeIqamah(long azaan, int iqMins, int before) {
+        return azaan + Math.max(0, iqMins - before) * 60000L;
+    }
+
     /** Start of the last third of the night that ends at Fajr on day d. */
     static long third(List<String> lines, LocalDate d) {
         String[] t = row(lines, d), y = row(lines, d.minusDays(1));
@@ -161,8 +199,10 @@ final class P {
 
     /**
      * The first event after `afterKey` (see key): {fireAt, kind, prayer index (5 = last third), prayer time}, or null.
+     * Kinds: 0 countdown starts, 1 azaan, 3 daily refresh, 4 reminder before iqamah, 5 iqamah, 6 DND on, 7 DND off.
+     * iq holds the five iqamah offsets in minutes; before is the reminder lead before iqamah (0 = off).
      */
-    static long[] next(List<String> lines, long afterKey, long pre, boolean third, long dndB, long dndA) {
+    static long[] next(List<String> lines, long afterKey, long pre, boolean third, long dndB, long dndA, int[] iq, int before) {
         long[] best = null;
         for (String l : lines) {
             String[] f = l.split(",");
@@ -179,6 +219,8 @@ final class P {
                 long t = at(d, f[i + 1]);
                 best = pick(best, t - pre, 0, i, t, afterKey);
                 best = pick(best, t, 1, i, t, afterKey);
+                if (before > 0) best = pick(best, beforeIqamah(t, iq[i], before), 4, i, t, afterKey);
+                best = pick(best, t + iq[i] * 60000L, 5, i, t, afterKey);
                 if (dndB > 0) {
                     best = pick(best, t - dndB, 6, i, t, afterKey);
                     best = pick(best, t + dndA, 7, i, t, afterKey);

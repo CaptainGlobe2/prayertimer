@@ -1,6 +1,7 @@
 package io.rfsj.adiraiprayer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -12,11 +13,12 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
-import android.provider.AlarmClock;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -29,6 +31,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.NumberPicker;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -45,9 +48,11 @@ import java.util.Locale;
 
 public class M extends Activity {
     static final String EVT = "io.rfsj.adiraiprayer.EVT";
-    static final String DISMISS = "io.rfsj.adiraiprayer.DISMISS";
+    static final String STOP = "io.rfsj.adiraiprayer.STOP";
+    static final String TEST = "io.rfsj.adiraiprayer.TEST";
     static final String MINUTE = "io.rfsj.adiraiprayer.MINUTE";
     static final int NOTE = 100;
+    static final int ALERT = 101;
 
     /** One accent colour per prayer (Fajr, Dhuhr/Jumu'ah, Asr, Maghrib, Isha) and Last 1/3. */
     static final int[] COL = {0xFF818CF8, 0xFFFBBF24, 0xFFFB923C, 0xFFF87171, 0xFF38BDF8, 0xFF2DD4BF};
@@ -72,9 +77,15 @@ public class M extends Activity {
     LinearLayout tomorrowRow;
     TextView tomorrowTime, l3Time, l3Left, footerText;
 
+    // Reminder card on the main screen
+    View riChipsRow;
+    TextView[] riChips = new TextView[4];
+    static final int[] RI_PRESETS = {5, 10, 15};
+    int paintedChips;
+
     // Config screen views & dynamic rows
-    View leadRow, dtBox, iqRow, dndbRow, dndaRow, kaBtn;
-    TextView ovBadge, dndBadge, batBadge, notifBadge, exactBadge, testStatus;
+    View leadRow, dndbRow, dndaRow, kaBtn;
+    TextView dndBadge, batBadge, notifBadge, exactBadge, testStatus;
     EditText[] iqEdits = new EditText[5];
     Runnable pendingAlertClick;
 
@@ -90,6 +101,15 @@ public class M extends Activity {
     static int iqDef(int i) { return IQ_ADI[Math.max(0, Math.min(4, i))]; }
 
     static int iq(Context c, int i) { return val(c, "iq" + i, iqDef(i), 1, 180); }
+
+    static int[] iqAll(Context c) {
+        int[] a = new int[5];
+        for (int i = 0; i < 5; i++) a[i] = iq(c, i);
+        return a;
+    }
+
+    /** Minutes of warning before iqamah, or 0 when that reminder is switched off. */
+    static int beforeIq(Context c) { return on(c, "ri", true) ? val(c, "rim", 5, 1, 60) : 0; }
 
     static int col(int idx) { return COL[Math.max(0, Math.min(5, idx))]; }
 
@@ -123,7 +143,13 @@ public class M extends Activity {
     static void arm(Context c, long at, int kind, String name, long target, int idx) {
         Intent i = new Intent(c, T.class).setAction(EVT)
                 .putExtra("k", kind).putExtra("n", name).putExtra("t", target).putExtra("p", idx).putExtra("e", at);
-        set(c, at, PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        PendingIntent pi = PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        boolean rings = (kind == 1 && on(c, idx == 5 ? "l3r" : "az", idx != 5)) || (kind == 4 && beforeIq(c) > 0);
+        AlarmManager am = c.getSystemService(AlarmManager.class);
+        // Audible reminders are registered as real alarm clocks so battery saving cannot hold them back
+        if (rings && (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()))
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(c)), pi);
+        else set(c, at, pi);
     }
 
     static void set(Context c, long at, PendingIntent pi) {
@@ -138,7 +164,7 @@ public class M extends Activity {
         boolean dnd = on(c, "dnd", false);
         long b = dnd ? val(c, "dndb", 5, 1, 120) * 60000L : 0;
         long a = dnd ? val(c, "dnda", 35, 1, 120) * 60000L : 0;
-        long[] e = P.next(lines(c), afterKey, pre(c), on(c, "l3r", false), b, a);
+        long[] e = P.next(lines(c), afterKey, pre(c), on(c, "l3r", false), b, a, iqAll(c), beforeIq(c));
         if (e != null) {
             arm(c, e[0], (int) e[1], e[2] == 5 ? "Last third" : P.nameAt((int) e[2], e[3]), e[3], (int) e[2]);
         } else {
@@ -179,39 +205,10 @@ public class M extends Activity {
         }
     }
 
-    // ---------- Clock app timer ----------
-    static void timer(Context c, String label, int secs, int slot) {
-        String err = "";
-        try {
-            c.startActivity(new Intent(AlarmClock.ACTION_SET_TIMER)
-                    .putExtra(AlarmClock.EXTRA_LENGTH, secs)
-                    .putExtra(AlarmClock.EXTRA_MESSAGE, label)
-                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception e) {
-            err = "Could not start Clock app timer";
-        }
-        sp(c).edit().putString("te", err).putLong("tl", System.currentTimeMillis()).apply();
-        if (err.isEmpty() && on(c, "dt", true)) armDismiss(c, slot, System.currentTimeMillis() + secs * 1000L + 2500);
-    }
-
-    static void armDismiss(Context c, int slot, long at) {
-        set(c, at, PendingIntent.getBroadcast(c, slot, new Intent(c, T.class).setAction(DISMISS),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-    }
-
-    static void dismissTimers(Context c) {
-        try {
-            c.startActivity(new Intent(AlarmClock.ACTION_DISMISS_TIMER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception ignored) {
-            // Some Clock apps don't support ACTION_DISMISS_TIMER; silently ignore instead of nagging
-        }
-    }
-
-    // ---------- countdown / iqamah notification ----------
-    static void note(Context c, String title, String text, long when, boolean down, long timeoutMs, int color) {
+    // ---------- built-in countdown notification (silent, ticks by itself) ----------
+    static void note(Context c, String title, String text, long when, long timeoutMs, int color) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("rem", "Prayer reminders", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("rem", "Prayer countdown", NotificationManager.IMPORTANCE_LOW));
         Notification.Builder b = new Notification.Builder(c, "rem")
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
@@ -223,13 +220,55 @@ public class M extends Activity {
                 .setWhen(when)
                 .setShowWhen(true)
                 .setUsesChronometer(true)
-                .setChronometerCountDown(down)
+                .setChronometerCountDown(true)
                 .setTimeoutAfter(Math.max(1000, timeoutMs))
-                .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, M.class), PendingIntent.FLAG_IMMUTABLE));
+                .setContentIntent(open(c));
         nm.notify(NOTE, b.build());
     }
 
     static void cancelNote(Context c) { c.getSystemService(NotificationManager.class).cancel(NOTE); }
+
+    static PendingIntent open(Context c) {
+        return PendingIntent.getActivity(c, 0, new Intent(c, M.class), PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    // ---------- built-in reminder alarm ----------
+    /** Rings with the alarm sound until stopped (30 s at most), or beeps once, depending on the "ring" setting. */
+    static void alert(Context c, String title, String text, int color) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        boolean ring = on(c, "ring", true);
+        String id = ring ? "alarm" : "beep";
+        NotificationChannel ch = new NotificationChannel(id, ring ? "Prayer alarm (rings)" : "Prayer alert (single sound)",
+                NotificationManager.IMPORTANCE_HIGH);
+        ch.setSound(ring ? Settings.System.DEFAULT_ALARM_ALERT_URI : Settings.System.DEFAULT_NOTIFICATION_URI,
+                new AudioAttributes.Builder()
+                        .setUsage(ring ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+        ch.enableVibration(true);
+        ch.setVibrationPattern(new long[]{0, 500, 400, 500});
+        nm.createNotificationChannel(ch);
+
+        PendingIntent stop = PendingIntent.getBroadcast(c, 5, new Intent(c, T.class).setAction(STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(c, id)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setColor(color)
+                .setCategory(ring ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
+                .setAutoCancel(true)
+                .setDeleteIntent(stop)
+                .setTimeoutAfter(ring ? 30_000 : 10 * 60_000)
+                .setContentIntent(open(c));
+        if (ring) b.addAction(new Notification.Action.Builder((Icon) null, "Stop", stop).build());
+        Notification n = b.build();
+        if (ring) n.flags |= Notification.FLAG_INSISTENT;
+        nm.cancel(ALERT); // so a new reminder always sounds again
+        nm.notify(ALERT, n);
+    }
+
+    static void stopAlert(Context c) { c.getSystemService(NotificationManager.class).cancel(ALERT); }
 
     // ---------- Do Not Disturb ----------
     static void dndOn(Context c, long until) {
@@ -400,7 +439,6 @@ public class M extends Activity {
         heroCard.addView(cdRow);
 
         heroIqamahPill = U.pill(this, "", U.ACCENT_SOFT, 0x5510B981, U.ACCENT_TXT, 12f);
-        heroIqamahPill.setVisibility(View.GONE);
         LinearLayout.LayoutParams iqPillLp = new LinearLayout.LayoutParams(-2, -2);
         iqPillLp.bottomMargin = U.dp(this, 12);
         heroCard.addView(heroIqamahPill, iqPillLp);
@@ -439,6 +477,20 @@ public class M extends Activity {
         aaLp.leftMargin = U.dp(this, 10);
         alertCard.addView(alertAction, aaLp);
         content.addView(alertCard);
+
+        // Reminders: switch on and customise right from the main screen
+        LinearLayout remCard = U.card(this);
+        remCard.setLayoutParams(U.rowLp(this, 14));
+        TextView remHdr = U.txt(this, "REMINDERS", 11f, U.TXT_MUTED, true);
+        remHdr.setLetterSpacing(0.08f);
+        remHdr.setPadding(U.dp(this, 16), U.dp(this, 14), U.dp(this, 16), 0);
+        remCard.addView(remHdr);
+        remCard.addView(switchRow("az", true, "At Azaan time", "Sounds when each azaan begins"));
+        remCard.addView(U.divider(this));
+        remCard.addView(switchRow("ri", true, "Before Iqamah", "Warns you before the jama'ah starts"));
+        riChipsRow = riChipRow();
+        remCard.addView(riChipsRow);
+        content.addView(remCard);
 
         // 4. Today's Timetable Card
         LinearLayout schedCard = U.card(this);
@@ -567,38 +619,31 @@ public class M extends Activity {
         hdrDate.setText(d.format(DATE_FMT));
         hdrJumuah.setVisibility(d.getDayOfWeek() == DayOfWeek.FRIDAY ? View.VISIBLE : View.GONE);
 
-        long[] st = P.state(l, now);
-        int cur = (int) st[0], nx = (int) st[1];
-        long nextMs = st[2], prevMs = st[3];
+        P.Phase ph = P.phase(l, now, iqAll(this));
+        int nx = ph.nextIdx;
         boolean afterIshaToday = (P.at(d, r[5]) <= now);
 
-        int accent = col(nx);
+        int accent = col(ph.idx);
         heroCard.setBackground(U.heroBg(this, accent));
-        heroBadge.setText(afterIshaToday ? "TOMORROW • FAJR" : "NEXT PRAYER");
+        heroBadge.setText(ph.iqamah ? "NEXT IQAMAH" : afterIshaToday ? "TOMORROW • FAJR" : "NEXT PRAYER");
         heroBadge.setTextColor(accent);
         heroBadge.setBackground(U.round(U.blend(U.CARD, accent, 0.22f), 0, U.dp(this, 99)));
 
-        String nxHm = P.hm(nextMs);
-        String nxIqHm = P.addMinutesHm(nxHm, iq(this, nx));
-        heroMeta.setText(fmt(this, nxHm) + "  •  Iqamah " + fmt(this, nxIqHm));
-        heroName.setText(P.nameAt(nx, nextMs));
-        heroCountdown.setText(P.leftClock(nextMs - now));
-
-        long curStart = P.at(d, r[cur + 1]);
-        if (now < P.at(d, r[1])) curStart = P.at(d.minusDays(1), P.row(l, d.minusDays(1))[5]);
-        long curIqEnd = curStart + iq(this, cur) * 60000L;
-        if (now >= curStart && now < curIqEnd) {
-            heroIqamahPill.setVisibility(View.VISIBLE);
-            heroIqamahPill.setText(P.nameAt(cur, curStart) + " Iqamah in " + P.left(curIqEnd - now));
-        } else {
-            heroIqamahPill.setVisibility(View.GONE);
-        }
+        String azTxt = fmt(this, P.hm(ph.azaan)), iqTxt = fmt(this, P.hm(ph.iqamahAt));
+        heroName.setText(P.nameAt(ph.idx, ph.azaan) + (ph.iqamah ? " Iqamah" : ""));
+        heroMeta.setText(ph.iqamah ? "Azaan was " + azTxt : "Azaan " + azTxt);
+        heroCountdown.setText(P.leftClock(ph.target() - now + 999));
+        heroSub.setText(ph.iqamah ? "  until Iqamah" : "  until Azaan");
+        heroIqamahPill.setText(ph.iqamah
+                ? "Next Azaan  •  " + P.nameAt(ph.nextIdx, ph.nextAzaan) + " " + fmt(this, P.hm(ph.nextAzaan))
+                        + "  •  in " + P.left(ph.nextAzaan - now)
+                : "Iqamah at " + iqTxt);
 
         // Update progress bar
         heroProgFill.setBackground(U.round(accent, 0, U.dp(this, 3)));
         int trackW = heroProgTrack.getWidth();
-        if (trackW > 0 && nextMs > prevMs) {
-            float frac = Math.max(0.02f, Math.min(1f, (float) (now - prevMs) / (float) (nextMs - prevMs)));
+        if (trackW > 0 && ph.target() > ph.from) {
+            float frac = Math.max(0.02f, Math.min(1f, (float) (now - ph.from) / (float) (ph.target() - ph.from)));
             ViewGroup.LayoutParams lp = heroProgFill.getLayoutParams();
             lp.width = Math.round(trackW * frac);
             heroProgFill.setLayoutParams(lp);
@@ -613,7 +658,8 @@ public class M extends Activity {
             boolean isNowWin = (now >= pMs && now < pMs + iq(this, i) * 60000L);
             boolean passed = pMs <= now && !isNowWin;
 
-            pRows[i].setBackground(isNext ? U.round(U.CARD_HI, U.blend(U.STROKE, col(i), 0.35f), U.dp(this, 14)) : null);
+            boolean focus = ph.iqamah ? isNowWin : isNext;
+            pRows[i].setBackground(focus ? U.round(U.CARD_HI, U.blend(U.STROKE, col(i), 0.35f), U.dp(this, 14)) : null);
             pRows[i].setAlpha(passed ? 0.48f : 1f);
 
             pNames[i].setText(P.name(i, d));
@@ -657,19 +703,18 @@ public class M extends Activity {
         }
 
         // Footer summary
-        String preTxt = (on(this, "tp", true) || on(this, "np", true)) ? "Pre-Azaan " + val(this, "lead", 20, 1, 180) + "m" : "Alerts off";
-        String timerTxt = on(this, "tp", true) ? "Clock Timer On" : "Clock Timer Off";
+        String preTxt = on(this, "np", true) ? "Countdown " + val(this, "lead", 20, 1, 180) + "m before Azaan" : "Countdown Off";
         String dndTxt = on(this, "dnd", false) ? "DND " + val(this, "dndb", 5, 1, 120) + "m/" + val(this, "dnda", 35, 1, 120) + "m" : "DND Off";
-        footerText.setText(preTxt + "  •  " + timerTxt + "  •  " + dndTxt + "\nSiddiq Palli Timetable • Tap to configure");
+        footerText.setText(preTxt + "  •  " + dndTxt + "\nSiddiq Palli Timetable • Tap to configure");
 
+        paintChips();
         updateAlertBanner();
     }
 
     void updateAlertBanner() {
         boolean needNotif = Build.VERSION.SDK_INT >= 33
-                && (on(this, "np", true) || on(this, "ti", true) || on(this, "ka", false))
+                && (on(this, "az", true) || on(this, "ri", true) || on(this, "np", true) || on(this, "ti", true) || on(this, "ka", false))
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED;
-        boolean needOverlay = (on(this, "tp", true) || on(this, "ip", false)) && !Settings.canDrawOverlays(this);
         boolean needExact = Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager.class).canScheduleExactAlarms();
         boolean needDnd = on(this, "dnd", false) && !getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted();
         String te = sp(this).getString("te", "");
@@ -677,15 +722,9 @@ public class M extends Activity {
         if (needNotif) {
             alertCard.setVisibility(View.VISIBLE);
             alertTitle.setText("Notifications disabled");
-            alertBody.setText("Allow notifications to see countdown & iqamah alerts");
+            alertBody.setText("Allow notifications so reminders can sound");
             alertAction.setText("Allow");
             pendingAlertClick = this::askNotif;
-        } else if (needOverlay) {
-            alertCard.setVisibility(View.VISIBLE);
-            alertTitle.setText("Clock timer needs permission");
-            alertBody.setText("Allow 'Display over other apps' so timers can start automatically");
-            alertAction.setText("Allow");
-            pendingAlertClick = () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
         } else if (needExact) {
             alertCard.setVisibility(View.VISIBLE);
             alertTitle.setText("Exact alarms restricted");
@@ -756,40 +795,34 @@ public class M extends Activity {
         dispCard.addView(switchRow("l3", false, "Show Last 1/3 of Night", "Display Tahajjud start time on the main screen"));
         f.addView(dispCard);
 
-        // 2. Pre-Azaan Countdown
+        // 2. Reminder sound
+        f.addView(U.sectionLabel(this, "Reminder Sound"));
+        LinearLayout sndCard = U.card(this);
+        sndCard.addView(segmentedRow("ring", true, "When a reminder fires", "Alarm", "Single beep"));
+        TextView sndHint = U.txt(this, "Alarm rings on the alarm volume until you tap Stop (30 seconds at most). "
+                + "Choose which reminders you get on the main screen.", 12f, U.TXT_DIM, false);
+        sndHint.setPadding(U.dp(this, 16), 0, U.dp(this, 16), U.dp(this, 13));
+        sndCard.addView(sndHint);
+        f.addView(sndCard);
+
+        // 3. Pre-Azaan Countdown
         f.addView(U.sectionLabel(this, "Pre-Azaan Countdown"));
         LinearLayout preCard = U.card(this);
+        preCard.addView(switchRow("np", true, "Countdown notification", "Live color-coded countdown in notifications"));
+        preCard.addView(U.divider(this));
         leadRow = stepperRow("lead", 20, 1, 180, "Countdown lead time", "Minutes before each azaan");
         preCard.addView(leadRow);
         preCard.addView(U.divider(this));
-        preCard.addView(switchRow("tp", true, "Clock app timer", "Starts a countdown timer in your Clock app"));
-        preCard.addView(U.divider(this));
-        preCard.addView(switchRow("np", true, "Countdown notification", "Live color-coded countdown in notifications"));
-        preCard.addView(U.divider(this));
-        preCard.addView(switchRow("l3r", false, "Last 1/3 of night reminder", "Also run countdown before the last third"));
+        preCard.addView(switchRow("l3r", false, "Last 1/3 of night reminder", "Countdown and reminder for the last third"));
         f.addView(preCard);
 
-        // 3. Iqamah
+        // 4. Iqamah
         f.addView(U.sectionLabel(this, "Iqamah (After Azaan)"));
         LinearLayout iqCard = U.card(this);
-        iqCard.addView(switchRow("ti", true, "Iqamah stopwatch notification", "Counts up from azaan until iqamah time"));
+        iqCard.addView(switchRow("ti", true, "Iqamah countdown notification", "Counts down from azaan to iqamah"));
         iqCard.addView(U.divider(this));
-        iqCard.addView(switchRow("ip", false, "Second Clock timer for Iqamah", "Enable if your Clock app doesn't count up after ending"));
-        iqCard.addView(U.divider(this));
-        iqRow = iqBox();
-        iqCard.addView(iqRow);
+        iqCard.addView(iqBox());
         f.addView(iqCard);
-
-        // 4. Clock Timers
-        f.addView(U.sectionLabel(this, "Clock Timers"));
-        LinearLayout clkCard = U.card(this);
-        dtBox = switchRow("dt", true, "Auto-dismiss ringing timers", "Silences at azaan and clears once iqamah time ends");
-        clkCard.addView(dtBox);
-        clkCard.addView(U.divider(this));
-        ovBadge = U.pill(this, "", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
-        clkCard.addView(permRow("Display over other apps", "Required to launch Clock timers from background", ovBadge,
-                v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))));
-        f.addView(clkCard);
 
         // 5. Do Not Disturb
         f.addView(U.sectionLabel(this, "Auto Do Not Disturb"));
@@ -827,7 +860,7 @@ public class M extends Activity {
         if (Build.VERSION.SDK_INT >= 33) {
             relCard.addView(U.divider(this));
             notifBadge = U.pill(this, "", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
-            relCard.addView(permRow("Notifications", "Required for countdown & iqamah alerts", notifBadge, v -> askNotif()));
+            relCard.addView(permRow("Notifications", "Required for reminders and countdowns", notifBadge, v -> askNotif()));
         }
         if (Build.VERSION.SDK_INT >= 31) {
             relCard.addView(U.divider(this));
@@ -853,22 +886,16 @@ public class M extends Activity {
         LinearLayout testCard = U.card(this);
         testCard.setPadding(U.dp(this, 14), U.dp(this, 14), U.dp(this, 14), U.dp(this, 14));
 
-        TextView btnTestCd = U.actionBtn(this, "Test Countdown (fires in 10s)", true, v -> {
+        TextView btnTestCd = U.actionBtn(this, "Test Reminder (sounds in 10s)", true, v -> {
             askNotif();
-            long n = System.currentTimeMillis();
-            arm(this, n + 10000, 0, "Test", n + 40000, 2);
+            long at = System.currentTimeMillis() + 10000;
+            note(this, "Test countdown", "Reminder sounds when this reaches zero", at, 10000, col(2));
+            set(this, at, PendingIntent.getBroadcast(this, 4, new Intent(this, T.class).setAction(TEST),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
             testStatus.setVisibility(View.VISIBLE);
-            testStatus.setText("Test countdown armed! Go to your home screen now — it will fire in 10 seconds.");
+            testStatus.setText("Test armed. Go to your home screen; it will sound in 10 seconds.");
         });
-        testCard.addView(btnTestCd, U.rowLp(this, 10));
-
-        TextView btnTestIq = U.actionBtn(this, "Test Iqamah Stopwatch (1 min)", false, v -> {
-            askNotif();
-            note(this, "Iqamah • Test", "Testing 1 minute stopwatch", System.currentTimeMillis(), false, 60000, col(2));
-            testStatus.setVisibility(View.VISIBLE);
-            testStatus.setText("Iqamah test notification posted. Check your notification shade.");
-        });
-        testCard.addView(btnTestIq);
+        testCard.addView(btnTestCd);
 
         testStatus = U.txt(this, "", 12f, U.ACCENT_TXT, false);
         testStatus.setPadding(U.dp(this, 4), U.dp(this, 10), U.dp(this, 4), 0);
@@ -921,18 +948,83 @@ public class M extends Activity {
         sw.setChecked(on(this, key, def));
         sw.setOnCheckedChangeListener((v, isOn) -> {
             sp(this).edit().putBoolean(key, isOn).apply();
-            if (isOn && (key.equals("np") || key.equals("ti") || key.equals("ka"))) askNotif();
+            if (isOn && (key.equals("az") || key.equals("ri") || key.equals("np") || key.equals("ti") || key.equals("ka"))) askNotif();
             if (key.equals("ka")) keep(this);
             if (key.equals("dnd") && !isOn) {
                 sp(this).edit().putLong("dnduntil", 0).apply();
                 dndOff(this);
             }
             gates();
-            W.all(this);
+            if (inConf) W.all(this);
+            else { after(this); draw(); }
         });
         r.setOnClickListener(v -> { if (r.isEnabled()) sw.toggle(); });
         r.addView(sw);
         return r;
+    }
+
+    /** "5 min  10 min  15 min  Custom" chips under the Before Iqamah switch. */
+    LinearLayout riChipRow() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setPadding(U.dp(this, 12), 0, U.dp(this, 12), U.dp(this, 14));
+        for (int i = 0; i < riChips.length; i++) {
+            final int k = i;
+            TextView chip = U.txt(this, "", 12.5f, U.TXT_DIM, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, U.dp(this, 9), 0, U.dp(this, 9));
+            chip.setOnClickListener(v -> {
+                if (!v.isEnabled()) return;
+                if (k < RI_PRESETS.length) setBeforeIq(RI_PRESETS[k]);
+                else pickBeforeIq();
+            });
+            riChips[i] = chip;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+            lp.leftMargin = lp.rightMargin = U.dp(this, 4);
+            r.addView(chip, lp);
+        }
+        return r;
+    }
+
+    void paintChips() {
+        boolean enabled = on(this, "ri", true);
+        int mins = val(this, "rim", 5, 1, 60);
+        int state = enabled ? mins : -mins;
+        if (state == paintedChips) return; // redrawing every second would cut off the tap ripple
+        paintedChips = state;
+        boolean preset = false;
+        for (int p : RI_PRESETS) preset |= p == mins;
+        for (int i = 0; i < riChips.length; i++) {
+            boolean custom = i == RI_PRESETS.length;
+            boolean sel = custom ? !preset : RI_PRESETS[i] == mins;
+            riChips[i].setText(custom ? (preset ? "Custom" : mins + " min") : RI_PRESETS[i] + " min");
+            riChips[i].setTextColor(sel ? 0xFF06281E : U.TXT_DIM);
+            riChips[i].setBackground(U.ripple(this, sel ? U.ACCENT : U.BG, sel ? 0 : U.STROKE, 10));
+        }
+        en(riChipsRow, enabled);
+    }
+
+    void setBeforeIq(int mins) {
+        sp(this).edit().putInt("rim", mins).apply();
+        after(this);
+        draw();
+    }
+
+    void pickBeforeIq() {
+        NumberPicker np = new NumberPicker(this);
+        np.setMinValue(1);
+        np.setMaxValue(60);
+        np.setValue(val(this, "rim", 5, 1, 60));
+        new AlertDialog.Builder(this)
+                .setTitle("Minutes before Iqamah")
+                .setMessage("If the iqamah gap is shorter than this, the reminder comes at azaan time.")
+                .setView(np)
+                .setPositiveButton("Save", (d, w) -> {
+                    np.clearFocus(); // commits a typed value
+                    setBeforeIq(np.getValue());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     LinearLayout segmentedRow(final String key, boolean def, String label, String onLabel, String offLabel) {
@@ -1091,18 +1183,14 @@ public class M extends Activity {
     }
 
     void gates() {
-        boolean tp = on(this, "tp", true), np = on(this, "np", true), d = on(this, "dnd", false);
-        en(leadRow, tp || np);
-        boolean ip = on(this, "ip", false);
-        en(dtBox, tp || ip);
-        en(iqRow, ip || on(this, "ti", true) || (tp && on(this, "dt", true)));
+        boolean d = on(this, "dnd", false);
+        en(leadRow, on(this, "np", true) || on(this, "l3r", false));
         en(dndbRow, d);
         en(dndaRow, d);
         en(kaBtn, on(this, "ka", false));
     }
 
     void updatePermBadges() {
-        setBadge(ovBadge, Settings.canDrawOverlays(this), "Allowed", "Tap to allow");
         boolean dndOk = getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted();
         setBadge(dndBadge, dndOk, "Allowed", "Tap to allow");
         setBadge(batBadge, ignoring(), "Unrestricted", "Tap to fix");

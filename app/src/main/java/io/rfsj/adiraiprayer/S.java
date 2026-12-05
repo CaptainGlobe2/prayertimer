@@ -21,14 +21,12 @@ public class S extends Service {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, M.class), PendingIntent.FLAG_IMMUTABLE));
-        long[] s = P.state(M.lines(this), System.currentTimeMillis());
-        if (s != null && s[1] >= 0) {
-            b.setContentTitle(P.nameAt((int) s[1], s[2]) + "  •  " + M.fmt(this, P.hm(s[2])))
-                    .setContentText("Next prayer in Adirampattinam")
-                    .setWhen(s[2]).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);
-        } else {
-            b.setContentTitle("Adirai Prayer reminders active");
-        }
+        P.Phase ph = P.phase(M.lines(this), System.currentTimeMillis(), M.iqAll(this));
+        b.setContentTitle(P.nameAt(ph.idx, ph.azaan) + (ph.iqamah ? " Iqamah  •  " : "  •  ") + M.fmt(this, P.hm(ph.target())))
+                .setContentText(ph.iqamah
+                        ? "Next azaan: " + P.nameAt(ph.nextIdx, ph.nextAzaan) + " " + M.fmt(this, P.hm(ph.nextAzaan))
+                        : "Next prayer in Adirampattinam")
+                .setWhen(ph.target()).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, b.build());
         return START_STICKY;
