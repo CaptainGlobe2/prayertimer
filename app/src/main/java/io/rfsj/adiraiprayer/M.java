@@ -79,7 +79,7 @@ public class M extends Activity {
     TextView tomorrowTime, l3Time, l3Left, footerText;
 
     // Reminder card on the main screen
-    View riChipsRow, azSoundRow, riSoundRow;
+    View riChipsRow, azSoundRow, riSoundRow; // the sound rows live in Settings
     boolean setupAfterNotif, awaitingBattery;
     TextView[] riChips = new TextView[4];
     static final int[] RI_PRESETS = {5, 10, 15};
@@ -675,17 +675,9 @@ public class M extends Activity {
         remHdr.setPadding(U.dp(this, 16), U.dp(this, 14), U.dp(this, 16), 0);
         remCard.addView(remHdr);
         remCard.addView(switchRow("az", true, "At Azaan time", "Sounds when each azaan begins"));
-        azSoundRow = segmentedRow("azr", rings(this, "azr"), "Sound", "Alarm", "Single");
-        remCard.addView(azSoundRow);
-        remCard.addView(U.divider(this));
         remCard.addView(switchRow("ri", true, "Before Iqamah", "Warns you before the jama'ah starts"));
         riChipsRow = riChipRow();
         remCard.addView(riChipsRow);
-        riSoundRow = segmentedRow("rir", rings(this, "rir"), "Sound", "Alarm", "Single");
-        remCard.addView(riSoundRow);
-        TextView remHint = U.txt(this, "No alarm sounds at iqamah time itself.", 12f, U.TXT_MUTED, false);
-        remHint.setPadding(U.dp(this, 16), 0, U.dp(this, 16), U.dp(this, 13));
-        remCard.addView(remHint);
         content.addView(remCard);
 
         // 5. Last Third of Night Card (optional)
@@ -827,8 +819,6 @@ public class M extends Activity {
         footerText.setText(preTxt + "  •  " + dndTxt + "\nSiddiq Palli Timetable • Tap to configure");
 
         paintChips();
-        en(azSoundRow, on(this, "az", true));
-        en(riSoundRow, on(this, "ri", true));
         updateAlertBanner();
     }
 
@@ -926,6 +916,21 @@ public class M extends Activity {
         dispCard.addView(U.divider(this));
         dispCard.addView(switchRow("l3", false, "Show Last 1/3 of Night", "Display Tahajjud start time on the main screen"));
         f.addView(dispCard);
+
+        // 2. Reminder sound
+        f.addView(U.sectionLabel(this, "Reminder Sound"));
+        LinearLayout sndCard = U.card(this);
+        azSoundRow = segmentedRow("azr", rings(this, "azr"), "At Azaan time", "Alarm", "Single");
+        sndCard.addView(azSoundRow);
+        sndCard.addView(U.divider(this));
+        riSoundRow = segmentedRow("rir", rings(this, "rir"), "Before Iqamah", "Alarm", "Single");
+        sndCard.addView(riSoundRow);
+        TextView sndHint = U.txt(this, "Alarm rings on the alarm volume until you tap Stop (30 seconds at most). "
+                + "Single plays one notification sound. Nothing sounds at iqamah time itself. "
+                + "Turn each reminder on or off on the main screen.", 12f, U.TXT_DIM, false);
+        sndHint.setPadding(U.dp(this, 16), 0, U.dp(this, 16), U.dp(this, 13));
+        sndCard.addView(sndHint);
+        f.addView(sndCard);
 
         // 3. Pre-Azaan Countdown
         f.addView(U.sectionLabel(this, "Pre-Azaan Countdown"));
@@ -1314,6 +1319,8 @@ public class M extends Activity {
         en(dndbRow, d);
         en(dndaRow, d);
         en(kaBtn, on(this, "ka", false));
+        en(azSoundRow, on(this, "az", true));
+        en(riSoundRow, on(this, "ri", true));
     }
 
     void updatePermBadges() {
