@@ -12,7 +12,7 @@ public class T extends BroadcastReceiver {
         M.ensureTimes(c);
         String a = i.getAction();
         if (M.STOP.equals(a)) { M.stopAlert(c); return; }
-        if (M.TEST.equals(a)) { M.cancelNote(c); M.alert(c, "Test reminder", "Your prayer reminders will sound like this", M.col(2)); return; }
+        if (M.TEST.equals(a)) { M.cancelNote(c); M.alert(c, "Test reminder", "Your before-iqamah reminder sounds like this", M.col(2), M.rings(c, "rir"), 30000); return; }
         if (M.MINUTE.equals(a)) { W.render(c); return; }
         long key = 0;
         if (M.EVT.equals(a)) {
@@ -40,12 +40,15 @@ public class T extends BroadcastReceiver {
                 else M.cancelNote(c);
                 if (fresh && (third ? M.on(c, "l3r", false) : M.on(c, "az", true)))
                     M.alert(c, third ? "Last third of the night" : n + " Azaan",
-                            third ? "It has started" : "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p));
+                            third ? "It has started" : "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p),
+                            M.rings(c, "azr"), third ? 30000 : iqAt - now);
             } else if (k == 4) {
                 long left = iqAt - now;
                 if (fresh && left > 0 && M.beforeIq(c) > 0)
                     M.alert(c, n + " Iqamah in " + Math.max(1, Math.round(left / 60000f)) + " min",
-                            "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p));
+                            "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p), M.rings(c, "rir"), left);
+            } else if (k == 5) {
+                M.stopAlert(c); // iqamah time: nothing may still be ringing
             } else if (k == 6) {
                 M.dndOn(c, target + M.val(c, "dnda", 35, 1, 120) * 60000L);
             } else if (k == 7) {

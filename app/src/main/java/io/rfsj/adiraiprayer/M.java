@@ -7,6 +7,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -78,7 +79,8 @@ public class M extends Activity {
     TextView tomorrowTime, l3Time, l3Left, footerText;
 
     // Reminder card on the main screen
-    View riChipsRow;
+    View riChipsRow, azSoundRow, riSoundRow;
+    boolean setupAfterNotif, awaitingBattery;
     TextView[] riChips = new TextView[4];
     static final int[] RI_PRESETS = {5, 10, 15};
     int paintedChips;
@@ -233,10 +235,12 @@ public class M extends Activity {
     }
 
     // ---------- built-in reminder alarm ----------
-    /** Rings with the alarm sound until stopped (30 s at most), or beeps once, depending on the "ring" setting. */
-    static void alert(Context c, String title, String text, int color) {
+    /** Sound choice of one reminder ("azr" = at azaan, "rir" = before iqamah): true = alarm, false = single sound. */
+    static boolean rings(Context c, String key) { return on(c, key, on(c, "ring", true)); }
+
+    /** Rings with the alarm sound until stopped (30 s at most, and never past maxRingMs), or sounds once. */
+    static void alert(Context c, String title, String text, int color, boolean ring, long maxRingMs) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        boolean ring = on(c, "ring", true);
         String id = ring ? "alarm" : "beep";
         NotificationChannel ch = new NotificationChannel(id, ring ? "Prayer alarm (rings)" : "Prayer alert (single sound)",
                 NotificationManager.IMPORTANCE_HIGH);
@@ -259,7 +263,7 @@ public class M extends Activity {
                 .setCategory(ring ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
                 .setAutoCancel(true)
                 .setDeleteIntent(stop)
-                .setTimeoutAfter(ring ? 30_000 : 10 * 60_000)
+                .setTimeoutAfter(Math.max(1000, Math.min(ring ? 30_000 : 10 * 60_000, maxRingMs)))
                 .setContentIntent(open(c));
         if (ring) b.addAction(new Notification.Action.Builder((Icon) null, "Stop", stop).build());
         Notification n = b.build();
@@ -310,6 +314,110 @@ public class M extends Activity {
 
         after(this);
         draw();
+
+        if (!on(this, "setup", false)) firstRunSetup();
+    }
+
+    // ---------- first-run setup: make sure the phone does not stop reminders ----------
+    void firstRunSetup() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            setupAfterNotif = true;
+            askNotif(); // continues in onRequestPermissionsResult
+        } else {
+            askBattery();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        if (setupAfterNotif) {
+            setupAfterNotif = false;
+            askBattery();
+        }
+    }
+
+    void askBattery() {
+        sp(this).edit().putBoolean("setup", true).apply();
+        if (ignoring()) {
+            keepOn();
+            askAutoStart();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Don't miss prayer reminders")
+                .setMessage("Your phone may stop reminders to save battery, especially after you clear recent apps.\n\n"
+                        + "Tap Continue, then choose Allow to remove the battery restriction for this app. "
+                        + "A small keep-alive notification will also be switched on.")
+                .setCancelable(false)
+                .setPositiveButton("Continue", (d, w) -> {
+                    keepOn();
+                    awaitingBattery = true;
+                    requestBattery();
+                })
+                .setNegativeButton("Later", null) // the warning stays on the main screen
+                .show();
+    }
+
+    void keepOn() {
+        sp(this).edit().putBoolean("ka", true).apply();
+        keep(this);
+        confV = buildConfig(); // so its switch shows the new state
+    }
+
+    void requestBattery() {
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            openAppSettings();
+        }
+    }
+
+    /** Auto-start screens of phone makers that kill apps cleared from recents: {maker, package, activity}. */
+    private static final String[][] AUTOSTART = {
+        {"xiaomi", "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+        {"redmi", "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+        {"poco", "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+        {"oppo", "com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+        {"realme", "com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+        {"vivo", "com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+        {"iqoo", "com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+        {"huawei", "com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+        {"honor", "com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
+        {"oneplus", "", ""}, {"samsung", "", ""}, {"infinix", "", ""}, {"tecno", "", ""}
+    };
+
+    static String[] maker() {
+        for (String[] m : AUTOSTART) if (m[0].equalsIgnoreCase(Build.MANUFACTURER) || m[0].equalsIgnoreCase(Build.BRAND)) return m;
+        return null;
+    }
+
+    void askAutoStart() {
+        if (maker() == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("One more step for your " + Build.MANUFACTURER + " phone")
+                .setMessage("Open the settings and turn on Auto-start (or Allow background activity) for Adirai Prayer. "
+                        + "In Battery, choose Unrestricted or No restrictions.\n\n"
+                        + "Also lock the app in your recent apps screen if your phone offers it.")
+                .setPositiveButton("Open settings", (d, w) -> openAutoStart())
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    void openAutoStart() {
+        String[] m = maker();
+        if (m != null && !m[1].isEmpty()) {
+            try {
+                startActivity(new Intent().setComponent(new ComponentName(m[1], m[2])));
+                return;
+            } catch (Exception ignored) {
+                // this phone version has no such screen; fall back to the app's settings page
+            }
+        }
+        openAppSettings();
+    }
+
+    void openAppSettings() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
     final Runnable tick = new Runnable() {
@@ -325,6 +433,10 @@ public class M extends Activity {
         ensureTimes(this);
         mainV.removeCallbacks(tick);
         mainV.post(tick);
+        if (awaitingBattery) { // back from the system battery prompt
+            awaitingBattery = false;
+            askAutoStart();
+        }
     }
 
     @Override protected void onPause() {
@@ -563,10 +675,17 @@ public class M extends Activity {
         remHdr.setPadding(U.dp(this, 16), U.dp(this, 14), U.dp(this, 16), 0);
         remCard.addView(remHdr);
         remCard.addView(switchRow("az", true, "At Azaan time", "Sounds when each azaan begins"));
+        azSoundRow = segmentedRow("azr", rings(this, "azr"), "Sound", "Alarm", "Single");
+        remCard.addView(azSoundRow);
         remCard.addView(U.divider(this));
         remCard.addView(switchRow("ri", true, "Before Iqamah", "Warns you before the jama'ah starts"));
         riChipsRow = riChipRow();
         remCard.addView(riChipsRow);
+        riSoundRow = segmentedRow("rir", rings(this, "rir"), "Sound", "Alarm", "Single");
+        remCard.addView(riSoundRow);
+        TextView remHint = U.txt(this, "No alarm sounds at iqamah time itself.", 12f, U.TXT_MUTED, false);
+        remHint.setPadding(U.dp(this, 16), 0, U.dp(this, 16), U.dp(this, 13));
+        remCard.addView(remHint);
         content.addView(remCard);
 
         // 5. Last Third of Night Card (optional)
@@ -708,6 +827,8 @@ public class M extends Activity {
         footerText.setText(preTxt + "  •  " + dndTxt + "\nSiddiq Palli Timetable • Tap to configure");
 
         paintChips();
+        en(azSoundRow, on(this, "az", true));
+        en(riSoundRow, on(this, "ri", true));
         updateAlertBanner();
     }
 
@@ -716,6 +837,7 @@ public class M extends Activity {
                 && (on(this, "az", true) || on(this, "ri", true) || on(this, "np", true) || on(this, "ti", true) || on(this, "ka", false))
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED;
         boolean needExact = Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager.class).canScheduleExactAlarms();
+        boolean needBattery = (on(this, "az", true) || on(this, "ri", true)) && !ignoring();
         boolean needDnd = on(this, "dnd", false) && !getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted();
         String te = sp(this).getString("te", "");
 
@@ -733,6 +855,16 @@ public class M extends Activity {
             pendingAlertClick = () -> {
                 if (Build.VERSION.SDK_INT >= 31)
                     startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
+            };
+        } else if (needBattery) {
+            alertCard.setVisibility(View.VISIBLE);
+            alertTitle.setText("Reminders may be missed");
+            alertBody.setText("Remove the battery restriction so alarms still come after clearing apps");
+            alertAction.setText("Fix");
+            pendingAlertClick = () -> {
+                keepOn();
+                awaitingBattery = true;
+                requestBattery();
             };
         } else if (needDnd) {
             alertCard.setVisibility(View.VISIBLE);
@@ -794,16 +926,6 @@ public class M extends Activity {
         dispCard.addView(U.divider(this));
         dispCard.addView(switchRow("l3", false, "Show Last 1/3 of Night", "Display Tahajjud start time on the main screen"));
         f.addView(dispCard);
-
-        // 2. Reminder sound
-        f.addView(U.sectionLabel(this, "Reminder Sound"));
-        LinearLayout sndCard = U.card(this);
-        sndCard.addView(segmentedRow("ring", true, "When a reminder fires", "Alarm", "Single beep"));
-        TextView sndHint = U.txt(this, "Alarm rings on the alarm volume until you tap Stop (30 seconds at most). "
-                + "Choose which reminders you get on the main screen.", 12f, U.TXT_DIM, false);
-        sndHint.setPadding(U.dp(this, 16), 0, U.dp(this, 16), U.dp(this, 13));
-        sndCard.addView(sndHint);
-        f.addView(sndCard);
 
         // 3. Pre-Azaan Countdown
         f.addView(U.sectionLabel(this, "Pre-Azaan Countdown"));
@@ -868,6 +990,10 @@ public class M extends Activity {
             relCard.addView(permRow("Exact alarms", "Ensures reminders fire at the exact second", exactBadge,
                     v -> startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())))));
         }
+
+        relCard.addView(U.divider(this));
+        relCard.addView(permRow("Auto-start / background activity", "Needed on some phones so cleared apps can still remind you", null,
+                v -> openAutoStart()));
 
         relCard.addView(U.divider(this));
         relCard.addView(switchRow("ka", false, "Keep-alive notification", "Low-priority service to keep Android from killing alarms"));
