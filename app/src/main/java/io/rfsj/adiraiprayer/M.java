@@ -240,6 +240,23 @@ public class M extends Activity {
 
     /** Rings with the alarm sound until stopped (30 s at most, and never past maxRingMs), or sounds once. */
     static void alert(Context c, String title, String text, int color, boolean ring, long maxRingMs) {
+        // keep the phone awake until the sound service has started
+        c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:alert").acquire(10000);
+        try {
+            c.startForegroundService(new Intent(c, L.class).putExtra("t", title).putExtra("x", text).putExtra("c", color)
+                    .putExtra("r", ring).putExtra("m", maxRingMs));
+        } catch (Exception e) {
+            alertNote(c, title, text, color, ring, maxRingMs);
+        }
+    }
+
+    static PendingIntent stopIntent(Context c) {
+        return PendingIntent.getBroadcast(c, 5, new Intent(c, T.class).setAction(STOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** Backup when the sound service cannot start: a plain notification that carries its own sound. */
+    static void alertNote(Context c, String title, String text, int color, boolean ring, long maxRingMs) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         String id = ring ? "alarm" : "beep";
         NotificationChannel ch = new NotificationChannel(id, ring ? "Prayer alarm (rings)" : "Prayer alert (single sound)",
@@ -253,8 +270,7 @@ public class M extends Activity {
         ch.setVibrationPattern(new long[]{0, 500, 400, 500});
         nm.createNotificationChannel(ch);
 
-        PendingIntent stop = PendingIntent.getBroadcast(c, 5, new Intent(c, T.class).setAction(STOP),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = stopIntent(c);
         Notification.Builder b = new Notification.Builder(c, id)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
@@ -272,7 +288,10 @@ public class M extends Activity {
         nm.notify(ALERT, n);
     }
 
-    static void stopAlert(Context c) { c.getSystemService(NotificationManager.class).cancel(ALERT); }
+    static void stopAlert(Context c) {
+        c.stopService(new Intent(c, L.class));
+        c.getSystemService(NotificationManager.class).cancel(ALERT);
+    }
 
     // ---------- Do Not Disturb ----------
     static void dndOn(Context c, long until) {
@@ -397,6 +416,8 @@ public class M extends Activity {
                 .setTitle("One more step for your " + Build.MANUFACTURER + " phone")
                 .setMessage("Open the settings and turn on Auto-start (or Allow background activity) for Adirai Prayer. "
                         + "In Battery, choose Unrestricted or No restrictions.\n\n"
+                        + "So the alarm can appear on a locked screen, also allow \"Display pop-up windows while running in the background\" "
+                        + "and \"Lock screen display\" if you see them under App permissions.\n\n"
                         + "Also lock the app in your recent apps screen if your phone offers it.")
                 .setPositiveButton("Open settings", (d, w) -> openAutoStart())
                 .setNegativeButton("Later", null)
