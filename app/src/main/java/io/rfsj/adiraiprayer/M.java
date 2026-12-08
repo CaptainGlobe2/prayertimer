@@ -87,7 +87,7 @@ public class M extends Activity {
 
     // Config screen views & dynamic rows
     View leadRow, dndbRow, dndaRow, kaBtn;
-    TextView dndBadge, batBadge, notifBadge, exactBadge, testStatus;
+    TextView dndBadge, batBadge, notifBadge, exactBadge, ovBadge, fsiBadge, testStatus;
     EditText[] iqEdits = new EditText[5];
     Runnable pendingAlertClick;
 
@@ -255,21 +255,29 @@ public class M extends Activity {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** Backup when the sound service cannot start: a plain notification that carries its own sound. */
+    /** Backup when the sound service cannot start: a plain notification that carries its own sound (no vibration) + full-screen page. */
     static void alertNote(Context c, String title, String text, int color, boolean ring, long maxRingMs) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        String id = ring ? "alarm" : "beep";
-        NotificationChannel ch = new NotificationChannel(id, ring ? "Prayer alarm (rings)" : "Prayer alert (single sound)",
+        nm.deleteNotificationChannel("alarm");
+        nm.deleteNotificationChannel("beep");
+        String id = ring ? "alarm_nv" : "beep_nv";
+        NotificationChannel ch = new NotificationChannel(id, ring ? "Prayer alarm (sound only)" : "Prayer alert (single sound)",
                 NotificationManager.IMPORTANCE_HIGH);
         ch.setSound(ring ? Settings.System.DEFAULT_ALARM_ALERT_URI : Settings.System.DEFAULT_NOTIFICATION_URI,
                 new AudioAttributes.Builder()
                         .setUsage(ring ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build());
-        ch.enableVibration(true);
-        ch.setVibrationPattern(new long[]{0, 500, 400, 500});
+        ch.enableVibration(false);
+        ch.setVibrationPattern(null);
+        ch.setBypassDnd(true);
         nm.createNotificationChannel(ch);
 
+        Intent page = new Intent(c, K.class)
+                .putExtra("t", title).putExtra("x", text).putExtra("c", color).putExtra("r", ring).putExtra("w", false)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
+        int reqCode = (int) (System.currentTimeMillis() & 0x7FFF);
+        PendingIntent full = PendingIntent.getActivity(c, reqCode, page, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = stopIntent(c);
         Notification.Builder b = new Notification.Builder(c, id)
                 .setSmallIcon(R.drawable.ic_stat)
@@ -280,17 +288,22 @@ public class M extends Activity {
                 .setAutoCancel(true)
                 .setDeleteIntent(stop)
                 .setTimeoutAfter(Math.max(1000, Math.min(ring ? 30_000 : 10 * 60_000, maxRingMs)))
-                .setContentIntent(open(c));
-        if (ring) b.addAction(new Notification.Action.Builder((Icon) null, "Stop", stop).build());
+                .setContentIntent(full)
+                .setFullScreenIntent(full, true);
+        b.addAction(new Notification.Action.Builder((Icon) null, ring ? "Stop" : "Dismiss", stop).build());
         Notification n = b.build();
         if (ring) n.flags |= Notification.FLAG_INSISTENT;
-        nm.cancel(ALERT); // so a new reminder always sounds again
+        nm.cancel(ALERT); // so a new reminder always sounds and triggers full-screen again
         nm.notify(ALERT, n);
+        if (Settings.canDrawOverlays(c)) {
+            try { c.startActivity(page); } catch (Exception ignored) {}
+        }
     }
 
     static void stopAlert(Context c) {
         c.stopService(new Intent(c, L.class));
         c.getSystemService(NotificationManager.class).cancel(ALERT);
+        K.closeCurrent();
     }
 
     // ---------- Do Not Disturb ----------
@@ -844,11 +857,15 @@ public class M extends Activity {
     }
 
     void updateAlertBanner() {
+        boolean remOn = on(this, "az", true) || on(this, "ri", true);
         boolean needNotif = Build.VERSION.SDK_INT >= 33
-                && (on(this, "az", true) || on(this, "ri", true) || on(this, "np", true) || on(this, "ti", true) || on(this, "ka", false))
+                && (remOn || on(this, "np", true) || on(this, "ti", true) || on(this, "ka", false))
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED;
         boolean needExact = Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager.class).canScheduleExactAlarms();
-        boolean needBattery = (on(this, "az", true) || on(this, "ri", true)) && !ignoring();
+        boolean needFsi = Build.VERSION.SDK_INT >= 34 && remOn
+                && !getSystemService(NotificationManager.class).canUseFullScreenIntent();
+        boolean needOverlay = remOn && !Settings.canDrawOverlays(this);
+        boolean needBattery = remOn && !ignoring();
         boolean needDnd = on(this, "dnd", false) && !getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted();
         String te = sp(this).getString("te", "");
 
@@ -867,6 +884,21 @@ public class M extends Activity {
                 if (Build.VERSION.SDK_INT >= 31)
                     startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())));
             };
+        } else if (needFsi) {
+            alertCard.setVisibility(View.VISIBLE);
+            alertTitle.setText("Lock-screen alarm blocked");
+            alertBody.setText("Allow full-screen notifications so the alarm screen shows on lock screen");
+            alertAction.setText("Allow");
+            pendingAlertClick = () -> {
+                if (Build.VERSION.SDK_INT >= 34)
+                    startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName())));
+            };
+        } else if (needOverlay) {
+            alertCard.setVisibility(View.VISIBLE);
+            alertTitle.setText("Alarm screen over other apps");
+            alertBody.setText("Allow 'Display over other apps' so the alarm screen shows while using other apps");
+            alertAction.setText("Allow");
+            pendingAlertClick = () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
         } else if (needBattery) {
             alertCard.setVisibility(View.VISIBLE);
             alertTitle.setText("Reminders may be missed");
@@ -1016,6 +1048,17 @@ public class M extends Activity {
             relCard.addView(permRow("Exact alarms", "Ensures reminders fire at the exact second", exactBadge,
                     v -> startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + getPackageName())))));
         }
+        if (Build.VERSION.SDK_INT >= 34) {
+            relCard.addView(U.divider(this));
+            fsiBadge = U.pill(this, "", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
+            relCard.addView(permRow("Full-screen alarm", "Shows the alarm screen on your lock screen", fsiBadge,
+                    v -> startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName())))));
+        }
+
+        relCard.addView(U.divider(this));
+        ovBadge = U.pill(this, "", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
+        relCard.addView(permRow("Display over other apps", "Shows the alarm screen while you are in other apps", ovBadge,
+                v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))));
 
         relCard.addView(U.divider(this));
         relCard.addView(permRow("Auto-start / background activity", "Needed on some phones so cleared apps can still remind you", null,
@@ -1042,10 +1085,14 @@ public class M extends Activity {
             askNotif();
             long at = System.currentTimeMillis() + 10000;
             note(this, "Test countdown", "Reminder sounds when this reaches zero", at, 10000, col(2));
-            set(this, at, PendingIntent.getBroadcast(this, 4, new Intent(this, T.class).setAction(TEST),
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            PendingIntent pi = PendingIntent.getBroadcast(this, 4, new Intent(this, T.class).setAction(TEST),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            AlarmManager am = getSystemService(AlarmManager.class);
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
+                am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(this)), pi);
+            else set(this, at, pi);
             testStatus.setVisibility(View.VISIBLE);
-            testStatus.setText("Test armed. Go to your home screen; it will sound in 10 seconds.");
+            testStatus.setText("Test armed. Lock your phone or open another app; it will show & sound in 10 seconds.");
         });
         testCard.addView(btnTestCd);
 
@@ -1355,6 +1402,10 @@ public class M extends Activity {
         if (exactBadge != null && Build.VERSION.SDK_INT >= 31) {
             setBadge(exactBadge, getSystemService(AlarmManager.class).canScheduleExactAlarms(), "Allowed", "Tap to allow");
         }
+        if (fsiBadge != null && Build.VERSION.SDK_INT >= 34) {
+            setBadge(fsiBadge, getSystemService(NotificationManager.class).canUseFullScreenIntent(), "Allowed", "Tap to allow");
+        }
+        setBadge(ovBadge, Settings.canDrawOverlays(this), "Allowed", "Tap to allow");
     }
 
     void setBadge(TextView b, boolean ok, String okTxt, String warnTxt) {
