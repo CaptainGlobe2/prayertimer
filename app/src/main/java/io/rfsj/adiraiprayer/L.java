@@ -5,7 +5,6 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
@@ -17,15 +16,12 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.provider.Settings;
 
 /**
- * Plays a prayer reminder itself, like a Clock app: the sound belongs to this foreground service, not to a
- * notification, so swiping the notification away or opening the shade cannot cut it off. Alarm mode loops the
- * alarm sound (30 s at most), shows a full-screen Stop page over the lock screen and can only be ended by Stop.
- * Single mode plays one short sound.
+ * Plays a prayer reminder sound (no vibration) and opens the full-screen alarm page (K).
+ * Uses both setFullScreenIntent (for lock screen / screen off) and direct startActivity when
+ * "Display over other apps" is allowed (so the reminder page also appears over other apps).
  */
 public class L extends Service {
     static volatile boolean running;
@@ -42,55 +38,72 @@ public class L extends Service {
         int color = i.getIntExtra("c", U.ACCENT);
         boolean ring = i.getBooleanExtra("r", true);
         long max = i.getLongExtra("m", 30000);
-        long len = ring ? Math.min(30000, max) : 6000;
+        long len = ring ? Math.min(30000, max) : Math.min(10000, max);
         if (len < 1000) { stopSelf(); return START_NOT_STICKY; }
 
-        silence(); // a newer reminder replaces one that is still sounding
+        silence();
         h.removeCallbacksAndMessages(null);
+        running = true;
+
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.deleteNotificationChannel("ringing");
+        nm.cancel(M.ALERT); // clear any prior alert so fullScreenIntent always re-triggers cleanly
+
+        Intent page = new Intent(this, K.class)
+                .putExtra("t", title)
+                .putExtra("x", text)
+                .putExtra("c", color)
+                .putExtra("r", ring)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
+
         try {
-            Notification n = notification(title, text, color, ring);
+            Notification n = notification(nm, title, text, color, ring, page);
             if (Build.VERSION.SDK_INT >= 34) startForeground(M.ALERT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
             else startForeground(M.ALERT, n);
-        } catch (RuntimeException e) { // Android refused a foreground start: fall back to a plain notification
+        } catch (RuntimeException e) {
+            running = false;
             M.alertNote(this, title, text, color, ring, max);
             stopSelf();
             return START_NOT_STICKY;
         }
-        running = ring;
 
         PowerManager pm = getSystemService(PowerManager.class);
         wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:ring");
         wl.acquire(len + 5000);
 
+        // When unlocked inside another app, Android turns fullScreenIntent into a banner;
+        // direct startActivity pops K over other apps whenever overlay permission is granted.
+        if (Settings.canDrawOverlays(this)) {
+            try { startActivity(page); } catch (Exception ignored) {}
+        }
+
         play(ring);
-        if (ring) buzz();
-        h.postDelayed(() -> finish(!ring), len);
+        h.postDelayed(this::finishAlert, len);
         return START_NOT_STICKY;
     }
 
-    private Notification notification(String title, String text, int color, boolean ring) {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        NotificationChannel ch = new NotificationChannel("ringing", "Prayer reminder (sound plays from the app)", NotificationManager.IMPORTANCE_HIGH);
-        ch.setSound(null, null); // the service plays the sound itself
+    private Notification notification(NotificationManager nm, String title, String text, int color, boolean ring, Intent page) {
+        NotificationChannel ch = new NotificationChannel("ringing_nv", "Prayer reminder (sound only)", NotificationManager.IMPORTANCE_HIGH);
+        ch.setSound(null, null); // this service plays the sound directly
         ch.enableVibration(false);
+        ch.setVibrationPattern(null);
         ch.setBypassDnd(true);
         nm.createNotificationChannel(ch);
 
+        int reqCode = (int) (System.currentTimeMillis() & 0x7FFF);
+        PendingIntent full = PendingIntent.getActivity(this, reqCode, page, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = M.stopIntent(this);
-        Intent page = new Intent(this, K.class).putExtra("t", title).putExtra("x", text).putExtra("c", color)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
-        PendingIntent full = PendingIntent.getActivity(this, 6, page, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(this, "ringing")
+        return new Notification.Builder(this, "ringing_nv")
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setColor(color)
                 .setCategory(ring ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
                 .setOngoing(true)
-                .setContentIntent(ring ? full : M.open(this))
-                .addAction(new Notification.Action.Builder((Icon) null, "Stop", stop).build());
-        if (ring) b.setFullScreenIntent(full, true);
-        return b.build();
+                .setContentIntent(full)
+                .setFullScreenIntent(full, true)
+                .addAction(new Notification.Action.Builder((Icon) null, ring ? "Stop" : "Dismiss", stop).build())
+                .build();
     }
 
     private void play(boolean ring) {
@@ -107,35 +120,29 @@ public class L extends Service {
                 m.start();
                 mp = m;
             } catch (Exception e) {
-                u = Settings.System.DEFAULT_RINGTONE_URI; // phone has no default alarm sound: try the ringtone
+                u = Settings.System.DEFAULT_RINGTONE_URI;
             }
         }
     }
 
-    private void buzz() {
-        Vibrator v = getSystemService(Vibrator.class);
-        if (v != null && v.hasVibrator()) v.vibrate(VibrationEffect.createWaveform(new long[]{0, 600, 500}, 0),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
-    }
-
     private void silence() {
-        if (mp != null) { try { mp.stop(); } catch (Exception ignored) { } mp.release(); mp = null; }
-        Vibrator v = getSystemService(Vibrator.class);
-        if (v != null) v.cancel();
+        if (mp != null) { try { mp.stop(); } catch (Exception ignored) {} mp.release(); mp = null; }
         if (wl != null && wl.isHeld()) wl.release();
         running = false;
     }
 
-    /** keep = leave the notification in the shade (single sound), otherwise remove it. */
-    private void finish(boolean keep) {
+    private void finishAlert() {
         silence();
-        stopForeground(keep ? Service.STOP_FOREGROUND_DETACH : Service.STOP_FOREGROUND_REMOVE);
+        K.closeCurrent();
+        stopForeground(Service.STOP_FOREGROUND_REMOVE);
+        getSystemService(NotificationManager.class).cancel(M.ALERT);
         stopSelf();
     }
 
     @Override public void onDestroy() {
         h.removeCallbacksAndMessages(null);
         silence();
+        K.closeCurrent();
         super.onDestroy();
     }
 }
