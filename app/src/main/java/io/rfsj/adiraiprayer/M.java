@@ -213,11 +213,14 @@ public class M extends Activity {
         else am.cancel(pi);
     }
 
-    static void after(Context c) {
-        long nowKey = System.currentTimeMillis() * 8 + 7;
-        sp(c).edit().putLong("rk", nowKey).putLong("sk", nowKey).apply();
+    static void schedule(Context c, long afterKey) {
+        sp(c).edit().putLong("rk", afterKey).putLong("sk", afterKey).apply();
         scheduleRing(c);
         scheduleSilent(c);
+    }
+
+    static void after(Context c) {
+        schedule(c, System.currentTimeMillis() * 8 + 7);
         dndOff(c);
         W.all(c);
         keep(c);
