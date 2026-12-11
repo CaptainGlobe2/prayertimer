@@ -33,8 +33,7 @@ public class K extends Activity {
         super.onCreate(b);
         current = new WeakReference<>(this);
         wakeScreen();
-        getWindow().setStatusBarColor(U.BG);
-        getWindow().setNavigationBarColor(U.BG);
+        U.applySystemBars(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -44,35 +43,34 @@ public class K extends Activity {
 
         LinearLayout card = U.card(this);
         card.setGravity(Gravity.CENTER);
-        card.setPadding(U.dp(this, 24), U.dp(this, 32), U.dp(this, 24), U.dp(this, 28));
+        card.setPadding(U.dp(this, 26), U.dp(this, 36), U.dp(this, 26), U.dp(this, 30));
 
-        badge = U.pill(this, "ADIRAI PRAYER REMINDER", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
+        badge = U.pill(this, "ADIRAI PRAYER", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
         badge.setLetterSpacing(0.08f);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(-2, -2);
-        bLp.bottomMargin = U.dp(this, 18);
+        bLp.bottomMargin = U.dp(this, 20);
         card.addView(badge, bLp);
 
-        clock = U.txt(this, "", 16f, U.TXT_MUTED, true);
-        clock.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        clock = U.tnum(U.txt(this, "", 16f, U.TXT_MUTED, true));
         clock.setGravity(Gravity.CENTER);
         clock.setPadding(0, 0, 0, U.dp(this, 10));
         card.addView(clock, new LinearLayout.LayoutParams(-1, -2));
 
-        title = U.txt(this, "", 30f, U.TXT, true);
+        title = U.txt(this, "", 32f, U.TXT, true);
         title.setGravity(Gravity.CENTER);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         card.addView(title, new LinearLayout.LayoutParams(-1, -2));
 
         text = U.txt(this, "", 17f, U.TXT_DIM, false);
         text.setGravity(Gravity.CENTER);
-        text.setPadding(0, U.dp(this, 10), 0, U.dp(this, 36));
+        text.setPadding(0, U.dp(this, 10), 0, U.dp(this, 40));
         card.addView(text, new LinearLayout.LayoutParams(-1, -2));
 
         stop = U.actionBtn(this, "STOP", true, v -> {
             M.stopAlert(this);
             finishAndRemoveTask();
         });
-        stop.setTextSize(20f);
+        stop.setTextSize(19f);
         stop.setPadding(0, U.dp(this, 20), 0, U.dp(this, 20));
         card.addView(stop, new LinearLayout.LayoutParams(-1, -2));
 
@@ -103,7 +101,7 @@ public class K extends Activity {
         autoCloseWithService = i.getBooleanExtra("w", true);
         title.setText(i.getStringExtra("t"));
         text.setText(i.getStringExtra("x"));
-        title.setTextColor(color);
+        title.setTextColor(U.DARK ? color : U.blend(color, 0xFF111827, 0.25f));
         clock.setText(M.fmt(this, P.hm(System.currentTimeMillis())));
         stop.setText(ring ? "STOP" : "DISMISS");
     }
