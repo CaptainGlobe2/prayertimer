@@ -15,7 +15,7 @@ import android.widget.RemoteViews;
 import java.util.List;
 
 /**
- * Adaptive home-screen widget matching the Adirai Prayer dark emerald theme.
+ * Adaptive home-screen widget matching the app's Light/Dark theme.
  * Scales smoothly from a 1x1 next-prayer card up to a full 5-prayer daily schedule.
  */
 public class W extends AppWidgetProvider {
@@ -48,8 +48,16 @@ public class W extends AppWidgetProvider {
     }
 
     static RemoteViews view(Context c, List<String> l, long now, int w, int h, boolean[] minute) {
+        boolean dark = U.isDark(c);
+        int txt = dark ? 0xFFF8FAFC : 0xFF111827;
+        int dim = dark ? 0xFF94A3B8 : 0xFF6B7280;
+        int row = dark ? 0xFFE2E8F0 : 0xFF1F2937;
+        int accent = dark ? 0xFF34D399 : 0xFF059669;
+        int teal = dark ? 0xFF2DD4BF : 0xFF0D9488;
+
         String pkg = c.getPackageName();
         RemoteViews v = new RemoteViews(pkg, R.layout.w_root);
+        v.setInt(R.id.root, "setBackgroundResource", dark ? R.drawable.w_bg : R.drawable.w_bg_light);
         v.setOnClickPendingIntent(R.id.root, PendingIntent.getActivity(c, 0, new Intent(c, M.class), PendingIntent.FLAG_IMMUTABLE));
         v.removeAllViews(R.id.rows);
         boolean cd = M.on(c, "wcd", true), secs = w >= 110;
@@ -66,15 +74,15 @@ public class W extends AppWidgetProvider {
             int rows = lines >= 3 ? (next ? 3 : 2) : (next ? 2 : 1);
             float sz = Math.max(9f, Math.min(18f, Math.min(avail / 5.8f, (h - 20) / (rows * 1.4f))));
             if (lines >= 3) {
-                text(v, pkg, R.layout.w_big, x[0], sz, 0xFFF1F5F9);
-                text(v, pkg, R.layout.w_tc, time, Math.max(9f, sz - 1f), 0xFF94A3B8);
+                text(v, pkg, R.layout.w_big, x[0], sz, txt);
+                text(v, pkg, R.layout.w_tc, time, Math.max(9f, sz - 1f), dim);
             } else {
-                text(v, pkg, R.layout.w_big, x[0] + " " + time, sz, 0xFFF1F5F9);
+                text(v, pkg, R.layout.w_big, x[0] + " " + time, sz, txt);
             }
             if (next) {
-                if (secs) chrono(v, pkg, R.layout.w_cc, t, now, Math.max(9f, sz - 1f));
+                if (secs) chrono(v, pkg, R.layout.w_cc, t, now, Math.max(9f, sz - 1f), accent);
                 else {
-                    text(v, pkg, R.layout.w_tc, "(" + P.leftMin(t - now) + ")", Math.max(9f, sz - 1f), 0xFF34D399);
+                    text(v, pkg, R.layout.w_tc, "(" + P.leftMin(t - now) + ")", Math.max(9f, sz - 1f), accent);
                     minute[0] = true;
                 }
             }
@@ -84,13 +92,13 @@ public class W extends AppWidgetProvider {
         float sz = P.lineSize(w);
         for (String[] x : e) {
             boolean next = x[3].equals("1");
-            row(v, pkg, (next ? "▸ " : "  ") + x[0], M.fmt(c, x[1]), sz,
-                    next ? 0xFF34D399 : 0xFFE2E8F0, next ? 0xFF34D399 : 0xFF94A3B8);
-            if (next && cd) chrono(v, pkg, R.layout.w_c, Long.parseLong(x[2]), now, Math.max(9f, sz - 1f));
+            row(v, pkg, (next ? "● " : "  ") + x[0], M.fmt(c, x[1]), sz,
+                    next ? accent : row, next ? accent : dim);
+            if (next && cd) chrono(v, pkg, R.layout.w_c, Long.parseLong(x[2]), now, Math.max(9f, sz - 1f), accent);
         }
         if (M.on(c, "wl3", false) && lines >= e.size() + (cd ? 1 : 0) + 1) {
             long q = P.lastThird(l, now);
-            if (q != 0) row(v, pkg, "  Last 1/3", M.fmt(c, P.hm(q)), sz, 0xFF2DD4BF, 0xFF2DD4BF);
+            if (q != 0) row(v, pkg, "  Last 1/3", M.fmt(c, P.hm(q)), sz, teal, teal);
         }
         return v;
     }
@@ -114,10 +122,11 @@ public class W extends AppWidgetProvider {
         v.addView(R.id.rows, r);
     }
 
-    private static void chrono(RemoteViews v, String pkg, int layout, long t, long now, float sz) {
+    private static void chrono(RemoteViews v, String pkg, int layout, long t, long now, float sz, int color) {
         RemoteViews r = new RemoteViews(pkg, layout);
         r.setChronometer(R.id.ch, SystemClock.elapsedRealtime() + (t - now), "%s", true);
         r.setChronometerCountDown(R.id.ch, true);
+        r.setTextColor(R.id.ch, color);
         r.setTextViewTextSize(R.id.ch, TypedValue.COMPLEX_UNIT_SP, sz);
         v.addView(R.id.rows, r);
     }
