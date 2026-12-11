@@ -53,7 +53,9 @@ public class M extends Activity {
     static final String STOP = "io.rfsj.adiraiprayer.STOP";
     static final String TEST = "io.rfsj.adiraiprayer.TEST";
     static final String MINUTE = "io.rfsj.adiraiprayer.MINUTE";
-    static final long STALE = 10 * 60000L;
+    static final long STALE = 15 * 60000L;
+    static final int RING_SLOTS = 12;
+    static final int RING_REQ_BASE = 100;
     static final int NOTE = 100;
     static final int ALERT = 101;
 
@@ -143,7 +145,18 @@ public class M extends Activity {
                 .apply();
     }
 
-    // ---------- scheduling: two independent slots (AlarmClock for rings + exact alarm for silent events) ----------
+    static TextView logView;
+
+    static void logEvt(Context c, String msg) {
+        String ts = Instant.now().atZone(P.Z).format(DateTimeFormatter.ofPattern("dd MMM HH:mm:ss", Locale.ENGLISH));
+        String prev = sp(c).getString("log", "");
+        String[] lines = prev.isEmpty() ? new String[0] : prev.split("\n");
+        StringBuilder sb = new StringBuilder(ts).append(" • ").append(msg);
+        for (int i = 0; i < Math.min(5, lines.length); i++) sb.append('\n').append(lines[i]);
+        sp(c).edit().putString("log", sb.toString()).apply();
+    }
+
+    // ---------- scheduling: 12 rolling AlarmClock slots + independent silent maintenance slot ----------
     static void scheduleRing(Context c) {
         ensureTimes(c);
         long now = System.currentTimeMillis();
@@ -152,28 +165,38 @@ public class M extends Activity {
         int biq = beforeIq(c);
         int[] iqs = iqAll(c);
         List<String> l = lines(c);
-        long[] e = P.nextRing(l, rk, az, l3r, iqs, biq);
-        while (e != null && e[0] < now - STALE) {
-            rk = P.key(e[0], (int) e[1]);
-            e = P.nextRing(l, rk, az, l3r, iqs, biq);
+        List<long[]> events = P.upcomingRings(l, rk, az, l3r, iqs, biq, RING_SLOTS);
+        while (!events.isEmpty() && events.get(0)[0] < now - STALE) {
+            long[] skipped = events.get(0);
+            rk = P.key(skipped[0], (int) skipped[1]);
+            events = P.upcomingRings(l, rk, az, l3r, iqs, biq, RING_SLOTS);
         }
         AlarmManager am = c.getSystemService(AlarmManager.class);
-        if (e != null) {
-            String name = e[2] == 5 ? "Last third" : P.nameAt((int) e[2], e[3]);
-            String label = e[1] == 4 ? name + " Iqamah" : (e[2] == 5 ? name : name + " Azaan");
-            sp(c).edit().putLong("rk", rk).putLong("nra", e[0]).putString("nrn", label).apply();
-            Intent i = new Intent(c, T.class).setAction(EVT_RING)
-                    .putExtra("k", (int) e[1]).putExtra("n", name).putExtra("t", e[3]).putExtra("p", (int) e[2]).putExtra("e", e[0]);
-            PendingIntent pi = PendingIntent.getBroadcast(c, 10, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            long at = Math.max(e[0], now + 200);
-            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
-                am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(c)), pi);
-            else set(c, at, pi);
+        boolean exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+        for (int slot = 0; slot < RING_SLOTS; slot++) {
+            int req = RING_REQ_BASE + slot;
+            if (slot < events.size()) {
+                long[] e = events.get(slot);
+                String name = e[2] == 5 ? "Last third" : P.nameAt((int) e[2], e[3]);
+                Intent i = new Intent(c, T.class).setAction(EVT_RING)
+                        .putExtra("k", (int) e[1]).putExtra("n", name).putExtra("t", e[3]).putExtra("p", (int) e[2]).putExtra("e", e[0]);
+                PendingIntent pi = PendingIntent.getBroadcast(c, req, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                long at = Math.max(e[0], now + 200 + slot * 50L);
+                if (exact) am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(c)), pi);
+                else set(c, at, pi);
+            } else {
+                PendingIntent pi = PendingIntent.getBroadcast(c, req, new Intent(c, T.class).setAction(EVT_RING),
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+                if (pi != null) am.cancel(pi);
+            }
+        }
+        if (!events.isEmpty()) {
+            long[] first = events.get(0);
+            String name = first[2] == 5 ? "Last third" : P.nameAt((int) first[2], first[3]);
+            String label = first[1] == 4 ? name + " Iqamah" : (first[2] == 5 ? name : name + " Azaan");
+            sp(c).edit().putLong("rk", rk).putLong("nra", first[0]).putString("nrn", label).commit();
         } else {
-            sp(c).edit().putLong("rk", rk).remove("nra").remove("nrn").apply();
-            PendingIntent pi = PendingIntent.getBroadcast(c, 10, new Intent(c, T.class).setAction(EVT_RING),
-                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-            if (pi != null) am.cancel(pi);
+            sp(c).edit().putLong("rk", rk).remove("nra").remove("nrn").commit();
         }
     }
 
@@ -227,9 +250,9 @@ public class M extends Activity {
     }
 
     static void afterSilent(Context c, long silentKey) {
-        sp(c).edit().putLong("sk", silentKey).apply();
+        sp(c).edit().putLong("sk", silentKey).commit();
         scheduleSilent(c);
-        scheduleRing(c);
+        if (sp(c).getLong("nra", 0) < System.currentTimeMillis() - STALE) scheduleRing(c);
         dndOff(c);
         W.all(c);
     }
@@ -510,6 +533,7 @@ public class M extends Activity {
     @Override protected void onResume() {
         super.onResume();
         ensureTimes(this);
+        if (sp(this).getLong("nra", 0) <= System.currentTimeMillis()) scheduleRing(this);
         mainV.removeCallbacks(tick);
         mainV.post(tick);
         if (awaitingBattery) { // back from the system battery prompt
@@ -1148,6 +1172,11 @@ public class M extends Activity {
         testStatus.setPadding(U.dp(this, 4), U.dp(this, 10), U.dp(this, 4), 0);
         testStatus.setVisibility(View.GONE);
         testCard.addView(testStatus);
+
+        logView = U.txt(this, "", 11.5f, U.TXT_MUTED, false);
+        logView.setPadding(U.dp(this, 4), U.dp(this, 10), U.dp(this, 4), 0);
+        logView.setLineSpacing(0, 1.25f);
+        testCard.addView(logView);
         f.addView(testCard);
 
         LinearLayout aboutCard = U.card(this);
@@ -1454,6 +1483,15 @@ public class M extends Activity {
             setBadge(fsiBadge, getSystemService(NotificationManager.class).canUseFullScreenIntent(), "Allowed", "Tap to allow");
         }
         setBadge(ovBadge, Settings.canDrawOverlays(this), "Allowed", "Tap to allow");
+        if (logView != null) {
+            long nra = sp(this).getLong("nra", 0);
+            String nrn = sp(this).getString("nrn", "");
+            String head = nra > System.currentTimeMillis() && !nrn.isEmpty()
+                    ? "Next armed AlarmClock: " + nrn + " at " + fmt(this, P.hm(nra))
+                    : "No AlarmClock armed";
+            String lg = sp(this).getString("log", "");
+            logView.setText(lg.isEmpty() ? head : head + "\n\nRecent activity:\n" + lg);
+        }
     }
 
     void setBadge(TextView b, boolean ok, String okTxt, String warnTxt) {
