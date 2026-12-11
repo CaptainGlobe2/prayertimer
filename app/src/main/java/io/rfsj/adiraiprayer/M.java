@@ -1,6 +1,5 @@
 package io.rfsj.adiraiprayer;
 
-import android.animation.LayoutTransition;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.AlarmManager;
@@ -406,26 +405,37 @@ public class M extends Activity {
     // ---------- lifecycle ----------
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        U.applySystemBars(this);
-        ensureTimes(this);
+        try {
+            U.sync(this);
+            ensureTimes(this);
 
-        mainV = buildMain();
-        confV = buildConfig();
-        setContentView(mainV);
+            mainV = buildMain();
+            confV = buildConfig();
+            setContentView(mainV);
+            U.applySystemBars(this);
 
-        after(this);
-        draw();
+            after(this);
+            draw();
 
-        if (!on(this, "setup", false)) firstRunSetup();
+            if (!on(this, "setup", false)) firstRunSetup();
+        } catch (Throwable t) {
+            TextView err = new TextView(this);
+            err.setText("Startup error:\n" + android.util.Log.getStackTraceString(t));
+            err.setPadding(32, 64, 32, 32);
+            err.setTextColor(0xFFFFFFFF);
+            err.setBackgroundColor(0xFF111111);
+            setContentView(err);
+        }
     }
 
     void applyTheme(int mode) {
         sp(this).edit().putInt("theme", mode).apply();
-        U.applySystemBars(this);
+        U.sync(this);
         paintedChips = 0;
         mainV = buildMain();
         confV = buildConfig();
         setContentView(inConf ? confV : mainV);
+        U.applySystemBars(this);
         if (inConf) {
             gates();
             updatePermBadges();
@@ -549,6 +559,7 @@ public class M extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (mainV == null) return;
         ensureTimes(this);
         if (U.isDark(this) != U.DARK) applyTheme(U.themeMode(this));
         if (sp(this).getLong("nra", 0) <= System.currentTimeMillis()) scheduleRing(this);
@@ -562,6 +573,7 @@ public class M extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        if (mainV == null) return;
         mainV.removeCallbacks(tick);
         if (inConf) after(this);
     }
@@ -591,7 +603,6 @@ public class M extends Activity {
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setLayoutTransition(new LayoutTransition());
         content.setPadding(U.dp(this, 20), U.dp(this, 16), U.dp(this, 20), U.dp(this, 28));
 
         // 1. Top Header

@@ -96,22 +96,24 @@ final class U {
 
     static void applySystemBars(Activity a) {
         sync(a);
-        a.getWindow().setStatusBarColor(BG);
-        a.getWindow().setNavigationBarColor(BG);
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController ic = a.getWindow().getInsetsController();
-            if (ic != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ic.setSystemBarsAppearance(DARK ? 0 : mask, mask);
+        try {
+            a.getWindow().setStatusBarColor(BG);
+            a.getWindow().setNavigationBarColor(BG);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController ic = a.getWindow().getInsetsController();
+                if (ic != null) {
+                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ic.setSystemBarsAppearance(DARK ? 0 : mask, mask);
+                }
+            } else {
+                View decor = a.getWindow().getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) light |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                decor.setSystemUiVisibility(DARK ? (flags & ~light) : (flags | light));
             }
-        } else {
-            View decor = a.getWindow().getDecorView();
-            int flags = decor.getSystemUiVisibility();
-            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= 26) light |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            decor.setSystemUiVisibility(DARK ? (flags & ~light) : (flags | light));
-        }
+        } catch (Throwable ignored) {}
     }
 
     static int dp(Context c, float dp) {

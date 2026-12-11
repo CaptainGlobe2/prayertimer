@@ -33,7 +33,7 @@ public class K extends Activity {
         super.onCreate(b);
         current = new WeakReference<>(this);
         wakeScreen();
-        U.applySystemBars(this);
+        U.sync(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -76,6 +76,7 @@ public class K extends Activity {
 
         root.addView(card, new LinearLayout.LayoutParams(-1, -2));
         setContentView(root);
+        U.applySystemBars(this);
         show(getIntent());
     }
 
