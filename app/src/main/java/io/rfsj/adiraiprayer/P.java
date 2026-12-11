@@ -218,6 +218,19 @@ final class P {
         return best;
     }
 
+    /** Returns up to `limit` upcoming audible events after `afterKey` (covers ~24-36h of alarms). */
+    static List<long[]> upcomingRings(List<String> lines, long afterKey, boolean ringAz, boolean ringL3, int[] iq, int before, int limit) {
+        List<long[]> out = new ArrayList<>();
+        long k = afterKey;
+        for (int n = 0; n < limit; n++) {
+            long[] e = nextRing(lines, k, ringAz, ringL3, iq, before);
+            if (e == null) break;
+            out.add(e);
+            k = key(e[0], (int) e[1]);
+        }
+        return out;
+    }
+
     /**
      * Next silent/maintenance event after `afterKey`: {fireAt, kind (0=countdown, 1=silent azaan note, 3=daily refresh, 5=iqamah end, 6/7=DND), idx, prayerTime}, or null.
      */

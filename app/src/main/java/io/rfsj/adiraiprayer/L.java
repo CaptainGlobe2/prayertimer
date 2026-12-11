@@ -58,10 +58,18 @@ public class L extends Service {
 
         try {
             Notification n = notification(nm, title, text, color, ring, page);
-            if (Build.VERSION.SDK_INT >= 34) startForeground(M.ALERT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
-            else startForeground(M.ALERT, n);
+            if (Build.VERSION.SDK_INT >= 34) {
+                try {
+                    startForeground(M.ALERT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK | ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED);
+                } catch (SecurityException se) {
+                    startForeground(M.ALERT, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                }
+            } else {
+                startForeground(M.ALERT, n);
+            }
         } catch (RuntimeException e) {
             running = false;
+            M.logEvt(this, "L FGS fallback: " + e.getClass().getSimpleName());
             M.alertNote(this, title, text, color, ring, max);
             stopSelf();
             return START_NOT_STICKY;
