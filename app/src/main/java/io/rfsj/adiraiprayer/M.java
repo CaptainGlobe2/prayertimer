@@ -19,6 +19,8 @@ import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.Editable;
@@ -549,11 +551,13 @@ public class M extends Activity {
         startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
+    final Handler ui = new Handler(Looper.getMainLooper());
     final Runnable tick = new Runnable() {
         @Override public void run() {
+            if (mainV == null) return;
             if (!inConf) draw();
             else updatePermBadges();
-            mainV.postDelayed(this, 1000);
+            ui.postDelayed(this, 1000);
         }
     };
 
@@ -563,8 +567,8 @@ public class M extends Activity {
         ensureTimes(this);
         if (U.isDark(this) != U.DARK) applyTheme(U.themeMode(this));
         if (sp(this).getLong("nra", 0) <= System.currentTimeMillis()) scheduleRing(this);
-        mainV.removeCallbacks(tick);
-        mainV.post(tick);
+        ui.removeCallbacks(tick);
+        ui.post(tick);
         if (awaitingBattery) { // back from the system battery prompt
             awaitingBattery = false;
             askAutoStart();
@@ -573,9 +577,14 @@ public class M extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        ui.removeCallbacks(tick);
         if (mainV == null) return;
-        mainV.removeCallbacks(tick);
         if (inConf) after(this);
+    }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     @Override public void onBackPressed() {
