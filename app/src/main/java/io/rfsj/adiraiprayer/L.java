@@ -115,22 +115,25 @@ public class L extends Service {
     }
 
     private void play(boolean ring) {
-        Uri u = ring ? Settings.System.DEFAULT_ALARM_ALERT_URI : Settings.System.DEFAULT_NOTIFICATION_URI;
-        for (int attempt = 0; attempt < 2 && mp == null; attempt++) {
+        Uri[] uris = ring
+                ? new Uri[]{Settings.System.DEFAULT_ALARM_ALERT_URI, Settings.System.DEFAULT_RINGTONE_URI, Settings.System.DEFAULT_NOTIFICATION_URI}
+                : new Uri[]{Settings.System.DEFAULT_NOTIFICATION_URI, Settings.System.DEFAULT_RINGTONE_URI, Settings.System.DEFAULT_ALARM_ALERT_URI};
+        for (Uri u : uris) {
+            if (u == null) continue;
             try {
                 MediaPlayer m = new MediaPlayer();
                 m.setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(ring ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-                m.setDataSource(this, u != null ? u : Settings.System.DEFAULT_RINGTONE_URI);
+                m.setDataSource(this, u);
                 m.setLooping(ring);
                 m.prepare();
                 m.start();
                 mp = m;
-            } catch (Exception e) {
-                u = Settings.System.DEFAULT_RINGTONE_URI;
-            }
+                return;
+            } catch (Exception ignored) {}
         }
+        M.logEvt(this, "Audio fallback: could not play ringtone");
     }
 
     private void silence() {
@@ -142,8 +145,8 @@ public class L extends Service {
     private void finishAlert() {
         silence();
         K.closeCurrent();
-        stopForeground(Service.STOP_FOREGROUND_REMOVE);
-        getSystemService(NotificationManager.class).cancel(M.ALERT);
+        try { stopForeground(Service.STOP_FOREGROUND_REMOVE); } catch (Exception ignored) {}
+        try { getSystemService(NotificationManager.class).cancel(M.ALERT); } catch (Exception ignored) {}
         stopSelf();
     }
 

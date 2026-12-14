@@ -7,6 +7,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -46,8 +48,10 @@ import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class M extends Activity {
     static final String EVT = "io.rfsj.adiraiprayer.EVT";
@@ -57,7 +61,7 @@ public class M extends Activity {
     static final String MINUTE = "io.rfsj.adiraiprayer.MINUTE";
     static final long STALE = 15 * 60000L;
     static final int RING_SLOTS = 12;
-    static final int RING_REQ_BASE = 100;
+    static final int WATCHDOG_JOB = 77;
     static final int NOTE = 100;
     static final int ALERT = 101;
 
@@ -94,7 +98,7 @@ public class M extends Activity {
 
     // Config screen views & dynamic rows
     View leadRow, dndbRow, dndaRow, kaBtn;
-    TextView dndBadge, batBadge, notifBadge, exactBadge, ovBadge, fsiBadge, testStatus;
+    TextView dndBadge, batBadge, notifBadge, exactBadge, ovBadge, fsiBadge, kaBadge, testStatus;
     EditText[] iqEdits = new EditText[5];
     Runnable pendingAlertClick;
 
@@ -148,19 +152,62 @@ public class M extends Activity {
                 .apply();
     }
 
+    static Context app(Context c) {
+        Context a = c.getApplicationContext();
+        return a != null ? a : c;
+    }
+
     static TextView logView;
 
     static void logEvt(Context c, String msg) {
+        c = app(c);
         String ts = Instant.now().atZone(P.Z).format(DateTimeFormatter.ofPattern("dd MMM HH:mm:ss", Locale.ENGLISH));
         String prev = sp(c).getString("log", "");
         String[] lines = prev.isEmpty() ? new String[0] : prev.split("\n");
         StringBuilder sb = new StringBuilder(ts).append(" • ").append(msg);
-        for (int i = 0; i < Math.min(5, lines.length); i++) sb.append('\n').append(lines[i]);
-        sp(c).edit().putString("log", sb.toString()).apply();
+        for (int i = 0; i < Math.min(14, lines.length); i++) sb.append('\n').append(lines[i]);
+        sp(c).edit().putString("log", sb.toString()).commit();
     }
 
-    // ---------- scheduling: 12 rolling AlarmClock slots + independent silent maintenance slot ----------
-    static void scheduleRing(Context c) {
+    static int ringReq(long fireAt, int kind, int idx) {
+        long mins = fireAt / 60000L;
+        int slotInWeek = (int) ((mins % 10080L + 10080L) % 10080L);
+        return 1000 + slotInWeek * 12 + (idx % 6) * 2 + (kind == 4 ? 1 : 0);
+    }
+
+    private static void cancelReq(Context c, AlarmManager am, int req) {
+        PendingIntent pi = PendingIntent.getBroadcast(c, req, new Intent(c, T.class).setAction(EVT_RING),
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pi != null) {
+            am.cancel(pi);
+            pi.cancel();
+        }
+    }
+
+    static boolean isArmed(Context c) {
+        c = app(c);
+        return isSlotArmed(c, sp(c).getLong("nra", 0), sp(c).getInt("nrq", -1));
+    }
+
+    private static boolean isSlotArmed(Context c, long at, int req) {
+        long now = System.currentTimeMillis();
+        if (at <= now - STALE || req < 0) return false;
+        PendingIntent pi = PendingIntent.getBroadcast(c, req, new Intent(c, T.class).setAction(EVT_RING),
+                PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+        if (pi == null) return false;
+        AlarmManager am = c.getSystemService(AlarmManager.class);
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+            AlarmManager.AlarmClockInfo next = am.getNextAlarmClock();
+            if (next == null || next.getTriggerTime() > at + 2000) return false;
+        }
+        return true;
+    }
+
+    static void scheduleRing(Context c) { scheduleRing(c, false); }
+
+    // ---------- scheduling: 12 deterministic AlarmClock slots + silent maintenance + watchdog ----------
+    static void scheduleRing(Context c, boolean force) {
+        c = app(c);
         ensureTimes(c);
         long now = System.currentTimeMillis();
         long rk = sp(c).getLong("rk", now * 8 + 7);
@@ -175,10 +222,44 @@ public class M extends Activity {
             events = P.upcomingRings(l, rk, az, l3r, iqs, biq, RING_SLOTS);
         }
         AlarmManager am = c.getSystemService(AlarmManager.class);
+        if (!on(c, "req_mig", false)) {
+            for (int r = 100; r < 100 + RING_SLOTS; r++) cancelReq(c, am, r);
+            sp(c).edit().putBoolean("req_mig", true).commit();
+            force = true;
+        }
+        String sig = az + "," + l3r + "," + biq + "," + Arrays.toString(iqs);
+        if (!sig.equals(sp(c).getString("sig", ""))) force = true;
+
+        int[] reqs = new int[events.size()];
+        Set<Integer> keepSet = new HashSet<>();
+        StringBuilder reqList = new StringBuilder();
+        for (int slot = 0; slot < events.size(); slot++) {
+            long[] e = events.get(slot);
+            int r = ringReq(e[0], (int) e[1], (int) e[2]);
+            reqs[slot] = r;
+            keepSet.add(r);
+            if (slot > 0) reqList.append(',');
+            reqList.append(r);
+        }
+        if (!events.isEmpty() && !isSlotArmed(c, events.get(0)[0], reqs[0])) force = true;
+
+        String prevReqs = sp(c).getString("reqs", "");
+        if (!prevReqs.isEmpty()) {
+            for (String s : prevReqs.split(",")) {
+                if (s.isEmpty()) continue;
+                try {
+                    int r = Integer.parseInt(s);
+                    if (!keepSet.contains(r)) cancelReq(c, am, r);
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+
         boolean exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
-        for (int slot = 0; slot < RING_SLOTS; slot++) {
-            int req = RING_REQ_BASE + slot;
-            if (slot < events.size()) {
+        for (int slot = 0; slot < events.size(); slot++) {
+            int req = reqs[slot];
+            PendingIntent existing = force ? null : PendingIntent.getBroadcast(c, req,
+                    new Intent(c, T.class).setAction(EVT_RING), PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+            if (existing == null) {
                 long[] e = events.get(slot);
                 String name = e[2] == 5 ? "Last third" : P.nameAt((int) e[2], e[3]);
                 Intent i = new Intent(c, T.class).setAction(EVT_RING)
@@ -187,19 +268,50 @@ public class M extends Activity {
                 long at = Math.max(e[0], now + 200 + slot * 50L);
                 if (exact) am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(c)), pi);
                 else set(c, at, pi);
-            } else {
-                PendingIntent pi = PendingIntent.getBroadcast(c, req, new Intent(c, T.class).setAction(EVT_RING),
-                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
-                if (pi != null) am.cancel(pi);
             }
         }
+        SharedPreferences.Editor ed = sp(c).edit()
+                .putLong("rk", rk)
+                .putString("reqs", reqList.toString())
+                .putString("sig", sig);
         if (!events.isEmpty()) {
             long[] first = events.get(0);
             String name = first[2] == 5 ? "Last third" : P.nameAt((int) first[2], first[3]);
             String label = first[1] == 4 ? name + " Iqamah" : (first[2] == 5 ? name : name + " Azaan");
-            sp(c).edit().putLong("rk", rk).putLong("nra", first[0]).putString("nrn", label).commit();
+            ed.putLong("nra", first[0]).putString("nrn", label).putInt("nrq", reqs[0]).commit();
         } else {
-            sp(c).edit().putLong("rk", rk).remove("nra").remove("nrn").commit();
+            ed.remove("nra").remove("nrn").remove("nrq").commit();
+        }
+    }
+
+    static void ensureWatchdog(Context c) {
+        c = app(c);
+        JobScheduler js = c.getSystemService(JobScheduler.class);
+        if (js != null && js.getPendingJob(WATCHDOG_JOB) == null) {
+            JobInfo job = new JobInfo.Builder(WATCHDOG_JOB, new ComponentName(c, J.class))
+                    .setPeriodic(30 * 60_000L)
+                    .setPersisted(true)
+                    .build();
+            js.schedule(job);
+        }
+    }
+
+    static void watchdog(Context c) {
+        c = app(c);
+        ensureTimes(c);
+        ensureWatchdog(c);
+        long now = System.currentTimeMillis();
+        long nra = sp(c).getLong("nra", 0);
+        String nrn = sp(c).getString("nrn", "");
+        if (nra <= 0) {
+            schedule(c, now * 8 + 7);
+        } else if (nra <= now - 90_000L && !L.running) {
+            logEvt(c, "Watchdog: missed " + nrn + " (" + fmt(c, P.hm(nra)) + ") — re-arming");
+            schedule(c, now * 8 + 7);
+        } else if (nra > now && !isArmed(c)) {
+            if (!nrn.isEmpty()) logEvt(c, "Watchdog: phone cleared " + nrn + " — re-arming");
+            scheduleRing(c, true);
+            scheduleSilent(c);
         }
     }
 
@@ -240,12 +352,15 @@ public class M extends Activity {
     }
 
     static void schedule(Context c, long afterKey) {
-        sp(c).edit().putLong("rk", afterKey).putLong("sk", afterKey).apply();
-        scheduleRing(c);
+        c = app(c);
+        sp(c).edit().putLong("rk", afterKey).putLong("sk", afterKey).commit();
+        scheduleRing(c, true);
         scheduleSilent(c);
+        ensureWatchdog(c);
     }
 
     static void after(Context c) {
+        c = app(c);
         schedule(c, System.currentTimeMillis() * 8 + 7);
         dndOff(c);
         W.all(c);
@@ -253,9 +368,10 @@ public class M extends Activity {
     }
 
     static void afterSilent(Context c, long silentKey) {
+        c = app(c);
         sp(c).edit().putLong("sk", silentKey).commit();
         scheduleSilent(c);
-        if (sp(c).getLong("nra", 0) < System.currentTimeMillis() - STALE) scheduleRing(c);
+        watchdog(c);
         dndOff(c);
         W.all(c);
     }
@@ -264,6 +380,18 @@ public class M extends Activity {
     static void keepChannel(Context c) {
         c.getSystemService(NotificationManager.class)
                 .createNotificationChannel(new NotificationChannel("keep", "Keep-alive (hide this one)", NotificationManager.IMPORTANCE_MIN));
+    }
+
+    static boolean isKeepHidden(Context c) {
+        NotificationChannel ch = c.getSystemService(NotificationManager.class).getNotificationChannel("keep");
+        return ch != null && ch.getImportance() == NotificationManager.IMPORTANCE_NONE;
+    }
+
+    static boolean areAlertsEnabled(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (!nm.areNotificationsEnabled()) return false;
+        NotificationChannel rc = nm.getNotificationChannel("ringing_nv");
+        return rc == null || rc.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     static void keep(Context c) {
@@ -501,18 +629,26 @@ public class M extends Activity {
         }
     }
 
-    /** Auto-start screens of phone makers that kill apps cleared from recents: {maker, package, activity}. */
+    /** Auto-start screens of phone makers that kill apps when guard service is off: {maker, package, activity}. */
     private static final String[][] AUTOSTART = {
         {"xiaomi", "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
         {"redmi", "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
         {"poco", "com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
+        {"oppo", "com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"},
         {"oppo", "com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+        {"realme", "com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"},
         {"realme", "com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
+        {"oneplus", "com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"},
+        {"oneplus", "com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"},
         {"vivo", "com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+        {"vivo", "com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
         {"iqoo", "com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
+        {"iqoo", "com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
         {"huawei", "com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
         {"honor", "com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
-        {"oneplus", "", ""}, {"samsung", "", ""}, {"infinix", "", ""}, {"tecno", "", ""}
+        {"infinix", "com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"},
+        {"tecno", "com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"},
+        {"samsung", "", ""}
     };
 
     static String[] maker() {
@@ -535,13 +671,13 @@ public class M extends Activity {
     }
 
     void openAutoStart() {
-        String[] m = maker();
-        if (m != null && !m[1].isEmpty()) {
-            try {
-                startActivity(new Intent().setComponent(new ComponentName(m[1], m[2])));
-                return;
-            } catch (Exception ignored) {
-                // this phone version has no such screen; fall back to the app's settings page
+        for (String[] m : AUTOSTART) {
+            if (!m[0].equalsIgnoreCase(Build.MANUFACTURER) && !m[0].equalsIgnoreCase(Build.BRAND)) continue;
+            if (!m[1].isEmpty()) {
+                try {
+                    startActivity(new Intent().setComponent(new ComponentName(m[1], m[2])));
+                    return;
+                } catch (Exception ignored) {}
             }
         }
         openAppSettings();
@@ -566,7 +702,7 @@ public class M extends Activity {
         if (mainV == null) return;
         ensureTimes(this);
         if (U.isDark(this) != U.DARK) applyTheme(U.themeMode(this));
-        if (sp(this).getLong("nra", 0) <= System.currentTimeMillis()) scheduleRing(this);
+        watchdog(this);
         ui.removeCallbacks(tick);
         ui.post(tick);
         if (awaitingBattery) { // back from the system battery prompt
@@ -977,7 +1113,9 @@ public class M extends Activity {
         boolean remOn = on(this, "az", true) || on(this, "ri", true);
         boolean needNotif = Build.VERSION.SDK_INT >= 33
                 && (remOn || on(this, "np", true) || on(this, "ti", true) || on(this, "ka", false))
-                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED;
+                && (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
+                    || !getSystemService(NotificationManager.class).areNotificationsEnabled());
+        boolean ringMuted = !needNotif && remOn && !areAlertsEnabled(this);
         boolean needExact = Build.VERSION.SDK_INT >= 31 && !getSystemService(AlarmManager.class).canScheduleExactAlarms();
         boolean needFsi = Build.VERSION.SDK_INT >= 34 && remOn
                 && !getSystemService(NotificationManager.class).canUseFullScreenIntent();
@@ -991,7 +1129,19 @@ public class M extends Activity {
             alertTitle.setText("Notifications disabled");
             alertBody.setText("Allow notifications so reminders can sound");
             alertAction.setText("Allow");
-            pendingAlertClick = this::askNotif;
+            pendingAlertClick = () -> {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+                    askNotif();
+                else openAppSettings();
+            };
+        } else if (ringMuted) {
+            alertCard.setVisibility(View.VISIBLE);
+            alertTitle.setText("Alarm sound channel muted");
+            alertBody.setText("Turn ON 'Prayer reminder (sound only)' notifications so alarms ring cleanly");
+            alertAction.setText("Fix");
+            pendingAlertClick = () -> startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, "ringing_nv"));
         } else if (needExact) {
             alertCard.setVisibility(View.VISIBLE);
             alertTitle.setText("Exact alarms restricted");
@@ -1189,9 +1339,12 @@ public class M extends Activity {
                 v -> openAutoStart()));
 
         relCard.addView(U.divider(this));
-        relCard.addView(switchRow("ka", false, "Keep-alive notification", "Low-priority service to keep Android from killing alarms"));
+        relCard.addView(switchRow("ka", false, "Background alarm guard",
+                "Keeps your phone from freezing alarms. Leave ON and hide its icon below for zero notifications."));
         relCard.addView(U.divider(this));
-        kaBtn = permRow("Keep-alive notification settings", "Hide or customize the persistent notification channel", null, v -> {
+        kaBadge = U.pill(this, "", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 11f);
+        kaBtn = permRow("Hide guard notification icon",
+                "Turn OFF only 'Keep-alive' in Android settings — alarms stay protected with zero status icon", kaBadge, v -> {
             keepChannel(this);
             startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
@@ -1548,7 +1701,6 @@ public class M extends Activity {
         en(leadRow, on(this, "np", true) || on(this, "l3r", false));
         en(dndbRow, d);
         en(dndaRow, d);
-        en(kaBtn, on(this, "ka", false));
         en(azSoundRow, on(this, "az", true));
         en(riSoundRow, on(this, "ri", true));
     }
@@ -1557,23 +1709,36 @@ public class M extends Activity {
         boolean dndOk = getSystemService(NotificationManager.class).isNotificationPolicyAccessGranted();
         setBadge(dndBadge, dndOk, "Allowed", "Tap to allow");
         setBadge(batBadge, ignoring(), "Unrestricted", "Tap to fix");
+        NotificationManager nm = getSystemService(NotificationManager.class);
         if (notifBadge != null && Build.VERSION.SDK_INT >= 33) {
-            setBadge(notifBadge, checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED,
-                    "Allowed", "Tap to allow");
+            boolean notifOk = checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED
+                    && nm.areNotificationsEnabled();
+            setBadge(notifBadge, notifOk, "Allowed", "Tap to allow");
         }
         if (exactBadge != null && Build.VERSION.SDK_INT >= 31) {
             setBadge(exactBadge, getSystemService(AlarmManager.class).canScheduleExactAlarms(), "Allowed", "Tap to allow");
         }
         if (fsiBadge != null && Build.VERSION.SDK_INT >= 34) {
-            setBadge(fsiBadge, getSystemService(NotificationManager.class).canUseFullScreenIntent(), "Allowed", "Tap to allow");
+            setBadge(fsiBadge, nm.canUseFullScreenIntent(), "Allowed", "Tap to allow");
         }
         setBadge(ovBadge, Settings.canDrawOverlays(this), "Allowed", "Tap to allow");
+        if (kaBadge != null) {
+            boolean guardOn = on(this, "ka", false);
+            boolean hidden = isKeepHidden(this);
+            setBadge(kaBadge, guardOn && hidden, "Hidden ✓", guardOn ? "Visible" : "Guard off");
+        }
         if (logView != null) {
             long nra = sp(this).getLong("nra", 0);
             String nrn = sp(this).getString("nrn", "");
-            String head = nra > System.currentTimeMillis() && !nrn.isEmpty()
-                    ? "Next armed AlarmClock: " + nrn + " at " + fmt(this, P.hm(nra))
+            boolean armed = isArmed(this);
+            String status = nra > System.currentTimeMillis() && !nrn.isEmpty()
+                    ? (armed ? "Verified in Android: " : "⚠ Not armed in Android: ") + nrn + " at " + fmt(this, P.hm(nra))
                     : "No AlarmClock armed";
+            String guardTxt = on(this, "ka", false)
+                    ? (isKeepHidden(this) ? "ON (icon hidden)" : "ON (icon visible)")
+                    : "OFF";
+            String head = status + "\nDevice: " + Build.MANUFACTURER + " " + Build.MODEL
+                    + " (Android " + Build.VERSION.RELEASE + ")  •  Guard: " + guardTxt;
             String lg = sp(this).getString("log", "");
             logView.setText(lg.isEmpty() ? head : head + "\n\nRecent activity:\n" + lg);
         }

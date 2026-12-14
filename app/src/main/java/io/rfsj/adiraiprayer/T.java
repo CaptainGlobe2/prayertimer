@@ -7,23 +7,25 @@ import android.os.PowerManager;
 
 public class T extends BroadcastReceiver {
     @Override public void onReceive(final Context c, Intent i) {
-        M.ensureTimes(c);
+        Context app = c.getApplicationContext();
+        if (app == null) app = c;
+        M.ensureTimes(app);
         String a = i.getAction();
-        if (M.STOP.equals(a)) { M.stopAlert(c); return; }
+        if (M.STOP.equals(a)) { M.stopAlert(app); return; }
         if (M.TEST.equals(a)) {
-            c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:test").acquire(15000);
-            M.cancelNote(c);
-            M.logEvt(c, "Test reminder fired");
-            M.alert(c, "Test reminder", "Your before-iqamah reminder sounds like this", M.col(2), M.rings(c, "rir"), 30000);
+            app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:test").acquire(15000);
+            M.cancelNote(app);
+            M.logEvt(app, "Test reminder fired");
+            M.alert(app, "Test reminder", "Your before-iqamah reminder sounds like this", M.col(2), M.rings(app, "rir"), 30000);
             return;
         }
-        if (M.MINUTE.equals(a)) { W.render(c); return; }
+        if (M.MINUTE.equals(a)) { M.watchdog(app); W.render(app); return; }
 
         if (M.EVT_RING.equals(a) || M.EVT.equals(a)) {
             int k = i.getIntExtra("k", 2);
-            if (k == 2) {
-                M.refresh(c);
-                M.after(c);
+            if (k == 2 || k == 3) {
+                if (k == 2) M.refresh(app);
+                M.after(app);
                 return;
             }
             String n = i.getStringExtra("n");
@@ -32,60 +34,61 @@ public class T extends BroadcastReceiver {
             long target = i.getLongExtra("t", 0), now = System.currentTimeMillis();
             long fireAt = i.getLongExtra("e", now);
             long key = P.key(fireAt, k);
-            long iqAt = third ? 0 : target + M.iq(c, p) * 60000L;
+            long iqAt = third ? 0 : target + M.iq(app, p) * 60000L;
             boolean fresh = (now - fireAt < M.STALE) || (k == 1 && !third && now < iqAt);
 
             if (M.EVT_RING.equals(a)) {
-                c.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:ring_rx").acquire(15000);
-                M.sp(c).edit().putLong("rk", key).commit();
-                M.scheduleRing(c);
+                app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:ring_rx").acquire(15000);
+                M.sp(app).edit().putLong("rk", key).commit();
+                M.scheduleRing(app, false);
             }
 
             if (k == 0) {
                 long left = target - now;
-                if (left >= 10000 && (third || M.on(c, "np", true)))
-                    M.note(c, n, (third ? "Starts at " : "Azaan at ") + M.fmt(c, P.hm(target)), target, left, M.col(p));
+                if (left >= 10000 && (third || M.on(app, "np", true)))
+                    M.note(app, n, (third ? "Starts at " : "Azaan at ") + M.fmt(app, P.hm(target)), target, left, M.col(p));
             } else if (k == 1) {
-                if (!third && M.on(c, "ti", true) && iqAt > now)
-                    M.note(c, n + " Iqamah", "Iqamah at " + M.fmt(c, P.hm(iqAt)), iqAt, iqAt - now, M.col(p));
-                else M.cancelNote(c);
-                if (fresh && (third ? M.on(c, "l3r", false) : M.on(c, "az", true))) {
-                    M.logEvt(c, "Alert: " + n + (third ? "" : " Azaan"));
-                    M.alert(c, third ? "Last third of the night" : n + " Azaan",
-                            third ? "It has started" : "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p),
-                            M.rings(c, "azr"), third ? 30000 : iqAt - now);
+                if (!third && M.on(app, "ti", true) && iqAt > now)
+                    M.note(app, n + " Iqamah", "Iqamah at " + M.fmt(app, P.hm(iqAt)), iqAt, iqAt - now, M.col(p));
+                else M.cancelNote(app);
+                if (fresh && (third ? M.on(app, "l3r", false) : M.on(app, "az", true))) {
+                    M.logEvt(app, "Alert: " + n + (third ? "" : " Azaan"));
+                    M.alert(app, third ? "Last third of the night" : n + " Azaan",
+                            third ? "It has started" : "Iqamah at " + M.fmt(app, P.hm(iqAt)), M.col(p),
+                            M.rings(app, "azr"), third ? 30000 : iqAt - now);
                 } else {
-                    M.logEvt(c, "Skipped stale k=1: " + n);
+                    M.logEvt(app, "Skipped stale k=1: " + n);
                 }
             } else if (k == 4) {
                 long left = iqAt - now;
-                if (fresh && left > 0 && M.beforeIq(c) > 0) {
-                    M.logEvt(c, "Alert: " + n + " before Iqamah");
-                    M.alert(c, n + " Iqamah in " + Math.max(1, Math.round(left / 60000f)) + " min",
-                            "Iqamah at " + M.fmt(c, P.hm(iqAt)), M.col(p), M.rings(c, "rir"), left);
+                if (fresh && left > 0 && M.beforeIq(app) > 0) {
+                    M.logEvt(app, "Alert: " + n + " before Iqamah");
+                    M.alert(app, n + " Iqamah in " + Math.max(1, Math.round(left / 60000f)) + " min",
+                            "Iqamah at " + M.fmt(app, P.hm(iqAt)), M.col(p), M.rings(app, "rir"), left);
                 } else {
-                    M.logEvt(c, "Skipped k=4: " + n);
+                    M.logEvt(app, "Skipped k=4: " + n);
                 }
             } else if (k == 5) {
-                M.stopAlert(c);
+                M.stopAlert(app);
             } else if (k == 6) {
-                M.dndOn(c, target + M.val(c, "dnda", 35, 1, 120) * 60000L);
+                M.dndOn(app, target + M.val(app, "dnda", 35, 1, 120) * 60000L);
             } else if (k == 7) {
-                M.dndOff(c);
+                M.dndOff(app);
             }
 
             if (M.EVT_RING.equals(a)) {
-                M.dndOff(c);
-                W.all(c);
-                M.keep(c);
+                M.dndOff(app);
+                W.all(app);
+                M.keep(app);
+                M.ensureWatchdog(app);
             } else {
-                M.afterSilent(c, key);
+                M.afterSilent(app, key);
             }
             return;
         }
 
-        // BOOT_COMPLETED, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED
-        M.logEvt(c, "Rescheduled: " + a);
-        M.after(c);
+        // BOOT_COMPLETED, QUICKBOOT_POWERON, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED
+        M.logEvt(app, "Rescheduled: " + a);
+        M.after(app);
     }
 }

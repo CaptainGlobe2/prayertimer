@@ -19,7 +19,10 @@ import java.util.List;
  * Scales smoothly from a 1x1 next-prayer card up to a full 5-prayer daily schedule.
  */
 public class W extends AppWidgetProvider {
-    @Override public void onUpdate(Context c, AppWidgetManager am, int[] ids) { all(c); }
+    @Override public void onUpdate(Context c, AppWidgetManager am, int[] ids) {
+        M.watchdog(c);
+        all(c);
+    }
 
     @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager am, int id, Bundle o) { all(c); }
 
