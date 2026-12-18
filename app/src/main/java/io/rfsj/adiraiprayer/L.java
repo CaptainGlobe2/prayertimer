@@ -45,6 +45,7 @@ public class L extends Service {
         silence();
         h.removeCallbacksAndMessages(null);
         running = true;
+        O.hold();
 
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.deleteNotificationChannel("ringing");
@@ -146,6 +147,7 @@ public class L extends Service {
     private void finishAlert() {
         if (M.on(this, "asn", false) && page != null) { M.snooze(this, page); return; }
         silence();
+        O.release();
         K.closeCurrent();
         try { stopForeground(Service.STOP_FOREGROUND_REMOVE); } catch (Exception ignored) {}
         try { getSystemService(NotificationManager.class).cancel(M.ALERT); } catch (Exception ignored) {}

@@ -58,6 +58,7 @@ public class M extends Activity {
     static final String EVT_RING = "io.rfsj.adiraiprayer.EVT_RING";
     static final String STOP = "io.rfsj.adiraiprayer.STOP";
     static final String SNOOZE = "io.rfsj.adiraiprayer.SNOOZE";
+    static final String OVD = "io.rfsj.adiraiprayer.OVD";
     static final String TEST = "io.rfsj.adiraiprayer.TEST";
     static final String MINUTE = "io.rfsj.adiraiprayer.MINUTE";
     static final long STALE = 15 * 60000L;
@@ -101,7 +102,7 @@ public class M extends Activity {
     int paintedChips;
 
     // Config screen views & dynamic rows
-    View leadRow, dndbRow, dndaRow, kaBtn;
+    View leadRow, dndbRow, dndaRow, cumRow, kaBtn;
     TextView dndBadge, batBadge, notifBadge, exactBadge, ovBadge, fsiBadge, kaBadge, testStatus;
     EditText[] iqEdits = new EditText[5];
     Runnable pendingAlertClick;
@@ -405,6 +406,11 @@ public class M extends Activity {
 
     // ---------- built-in countdown notification (silent, ticks by itself) ----------
     static void note(Context c, String title, String text, long when, long timeoutMs, int color) {
+        note(c, title, text, when, timeoutMs, color, false, false);
+    }
+
+    /** up = counts the time since `when` instead of down to it; overlay = also shows a floating countdown and Dismiss action. */
+    static void note(Context c, String title, String text, long when, long timeoutMs, int color, boolean up, boolean overlay) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("rem", "Prayer countdown", NotificationManager.IMPORTANCE_LOW));
         Notification.Builder b = new Notification.Builder(c, "rem")
@@ -418,13 +424,18 @@ public class M extends Activity {
                 .setWhen(when)
                 .setShowWhen(true)
                 .setUsesChronometer(true)
-                .setChronometerCountDown(true)
+                .setChronometerCountDown(!up)
                 .setTimeoutAfter(Math.max(1000, timeoutMs))
                 .setContentIntent(open(c));
+        if (overlay || up) {
+            b.addAction(new Notification.Action.Builder((Icon) null, "Dismiss", PendingIntent.getBroadcast(c, 6,
+                    new Intent(c, T.class).setAction(OVD), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+        }
         nm.notify(NOTE, b.build());
+        if (overlay && !up) O.show(c, when, color, title);
     }
 
-    static void cancelNote(Context c) { c.getSystemService(NotificationManager.class).cancel(NOTE); }
+    static void cancelNote(Context c) { c.getSystemService(NotificationManager.class).cancel(NOTE); O.hide(); }
 
     static PendingIntent open(Context c) {
         return PendingIntent.getActivity(c, 0, new Intent(c, M.class), PendingIntent.FLAG_IMMUTABLE);
@@ -458,6 +469,7 @@ public class M extends Activity {
         long left = i.getLongExtra("s", now) + i.getLongExtra("m", 30000) - at;
         boolean ring = i.getBooleanExtra("r", true);
         stopAlert(c);
+        O.release();
         if (left < 10000) return;
         PendingIntent pi = PendingIntent.getBroadcast(c, 7, new Intent(c, T.class).setAction(SNOOZE)
                 .putExtra("t", i.getStringExtra("t")).putExtra("x", i.getStringExtra("x"))
@@ -737,6 +749,7 @@ public class M extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        O.front(true);
         if (mainV == null) return;
         ensureTimes(this);
         if (U.isDark(this) != U.DARK) themeChanged(inConf);
@@ -751,6 +764,7 @@ public class M extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        O.front(false);
         ui.removeCallbacks(tick);
         if (mainV == null) return;
         if (inConf) after(this);
@@ -1327,6 +1341,21 @@ public class M extends Activity {
         snzCard.addView(switchRow("asn", false, "Auto-snooze", "If nobody acts, the alarm snoozes itself when it stops, until the iqamah"));
         f.addView(snzCard);
 
+        // 2c. Overlay
+        f.addView(U.sectionLabel(this, "Overlay"));
+        LinearLayout ovCard = U.card(this);
+        ovCard.addView(switchRow("ov", false, "Floating countdown overlay", "Shows a click-through countdown over other apps"));
+        ovCard.addView(U.divider(this));
+        TextView ovEdit = U.pill(this, "\u270E Edit", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 12f);
+        ovCard.addView(permRow("Overlay position and size", "Drag, pinch and snap on a preview", ovEdit,
+                v -> startActivity(new Intent(this, V.class))));
+        ovCard.addView(U.divider(this));
+        ovCard.addView(switchRow("cu", false, "Post-iqamah count-up", "Counts up elapsed time since azaan after iqamah starts"));
+        ovCard.addView(U.divider(this));
+        cumRow = stepperRow("cum", 25, 5, 90, "Count-up duration", "Minutes after iqamah to keep counting");
+        ovCard.addView(cumRow);
+        f.addView(ovCard);
+
         // 3. Pre-Azaan Countdown
         f.addView(U.sectionLabel(this, "Pre-Azaan Countdown"));
         LinearLayout preCard = U.card(this);
@@ -1834,6 +1863,7 @@ public class M extends Activity {
         en(azSoundRow, on(this, "az", true));
         en(riSoundRow, on(this, "ri", true));
         if (iqSoundRow != null) en(iqSoundRow, on(this, "iqa", false));
+        if (cumRow != null) en(cumRow, on(this, "cu", false));
     }
 
     void updatePermBadges() {

@@ -11,7 +11,8 @@ public class T extends BroadcastReceiver {
         if (app == null) app = c;
         M.ensureTimes(app);
         String a = i.getAction();
-        if (M.STOP.equals(a)) { M.stopAlert(app); return; }
+        if (M.STOP.equals(a)) { M.stopAlert(app); O.drop(); return; }
+        if (M.OVD.equals(a)) { O.end(); M.cancelNote(app); return; }
         if (M.SNOOZE.equals(a)) {
             M.alert(app, i.getStringExtra("t"), i.getStringExtra("x"), i.getIntExtra("c", 0),
                     i.getBooleanExtra("r", true), i.getLongExtra("m", 30000));
@@ -47,13 +48,14 @@ public class T extends BroadcastReceiver {
                 M.scheduleRing(app, false);
             }
 
+            boolean ov = M.on(app, "ov", false);
             if (k == 0) {
                 long left = target - now;
                 if (left >= 10000 && (third || M.on(app, "np", true)))
-                    M.note(app, n, (third ? "Starts at " : "Azaan at ") + M.fmt(app, P.hm(target)), target, left, M.col(p));
+                    M.note(app, n, (third ? "Starts at " : "Azaan at ") + M.fmt(app, P.hm(target)), target, left, M.col(p), false, ov);
             } else if (k == 1) {
                 if (!third && M.on(app, "ti", true) && iqAt > now)
-                    M.note(app, n + " Iqamah", "Iqamah at " + M.fmt(app, P.hm(iqAt)), iqAt, iqAt - now, M.col(p));
+                    M.note(app, n + " Iqamah", "Iqamah at " + M.fmt(app, P.hm(iqAt)), iqAt, iqAt - now, M.col(p), false, ov);
                 else M.cancelNote(app);
                 if (fresh && (third ? M.on(app, "l3r", false) : M.on(app, "az", true) && M.prayerOn(app, p))) {
                     M.alert(app, third ? "Last third of the night" : n + " Azaan",
@@ -68,9 +70,16 @@ public class T extends BroadcastReceiver {
                 }
             } else if (k == 5) {
                 M.stopAlert(app);
-                M.cancelNote(app);
-                if (fresh && !third && M.on(app, "iqa", false) && M.prayerOn(app, p)) {
+                boolean ringNow = fresh && !third && M.on(app, "iqa", false) && M.prayerOn(app, p);
+                if (ringNow) {
                     M.alert(app, n + " Iqamah", "Iqamah is now", M.col(p), M.rings(app, "iqar"), 30000);
+                }
+                long cuEnd = iqAt + M.val(app, "cum", 25, 5, 90) * 60000L;
+                if (!third && M.on(app, "cu", false) && cuEnd > now) {
+                    if (ov) O.showUp(app, target, cuEnd, M.col(p), n, ringNow || L.running);
+                    M.note(app, "Since " + n + " azaan", "Counting up since the azaan", target, cuEnd - now, M.col(p), true, ov);
+                } else {
+                    M.cancelNote(app);
                 }
             } else if (k == 6) {
                 M.dndOn(app, target + M.val(app, "dnda", 35, 1, 120) * 60000L);
