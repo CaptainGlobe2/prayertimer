@@ -171,6 +171,13 @@ final class P {
     /** How many prayers a widget with this many text lines shows. */
     static int count(int lines, boolean countdown) { return lines < 4 ? 1 : Math.min(5, lines - (countdown ? 2 : 1)); }
 
+    /** True overnight (after Isha or before Fajr), when the last third is the next thing to happen. */
+    static boolean nightNow(List<String> lines, long now) {
+        LocalDate d = Instant.ofEpochMilli(now).atZone(Z).toLocalDate();
+        String[] t = row(lines, d);
+        return t != null && (now < at(d, t[1]) || now >= at(d, t[5]));
+    }
+
     /**
      * What a widget shows, as {name, "HH:mm", target millis, "1" if it is the next prayer}.
      */
@@ -183,7 +190,8 @@ final class P {
         for (int i = 0; i < 5; i++) seq.add(new String[]{name(i, d.plusDays(1)), t[i + 1], "" + at(d.plusDays(1), t[i + 1])});
         int nx = 5;
         for (int i = 4; i >= 0; i--) if (at(d, r[i + 1]) > now) nx = i;
-        int from = n >= 5 ? 0 : nx, to = n >= 5 ? Math.min(seq.size(), nx == 5 ? 6 : 5) : Math.min(seq.size(), nx + n);
+        boolean roll = n >= 5 && nx == 5; // after Isha the full list rolls to tomorrow's 5 prayers
+        int from = roll ? 5 : n >= 5 ? 0 : nx, to = roll ? 10 : n >= 5 ? 5 : Math.min(seq.size(), nx + n);
         for (int k = from; k < to; k++) out.add(new String[]{seq.get(k)[0], seq.get(k)[1], seq.get(k)[2], k == nx ? "1" : "0"});
         return out;
     }

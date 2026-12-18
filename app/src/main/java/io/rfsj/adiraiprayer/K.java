@@ -102,7 +102,7 @@ public class K extends Activity {
         autoCloseWithService = i.getBooleanExtra("w", true);
         title.setText(i.getStringExtra("t"));
         text.setText(i.getStringExtra("x"));
-        title.setTextColor(U.DARK ? color : U.blend(color, 0xFF111827, 0.25f));
+        title.setTextColor(U.ink(color));
         clock.setText(M.fmt(this, P.hm(System.currentTimeMillis())));
         stop.setText(ring ? "STOP" : "DISMISS");
     }

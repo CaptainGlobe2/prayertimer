@@ -75,7 +75,9 @@ public class M extends Activity {
 
     // Main screen views
     View mainV, confV;
+    ScrollView cfgSv;
     boolean inConf;
+    ImageView modeBtn;
     TextView hdrDate, hdrJumuah;
     LinearLayout heroCard, alertCard, l3Card;
     View heroDot;
@@ -124,7 +126,7 @@ public class M extends Activity {
     /** Minutes of warning before iqamah, or 0 when that reminder is switched off. */
     static int beforeIq(Context c) { return on(c, "ri", true) ? val(c, "rim", 5, 1, 60) : 0; }
 
-    static int col(int idx) { return COL[Math.max(0, Math.min(5, idx))]; }
+    static int col(int idx) { return U.ink(COL[Math.max(0, Math.min(5, idx))]); }
 
     static YearMonth ym() { return YearMonth.now(P.Z); }
 
@@ -542,20 +544,24 @@ public class M extends Activity {
         }
     }
 
-    void applyTheme(int mode) {
-        sp(this).edit().putInt("theme", mode).apply();
+    void themeChanged(boolean config) {
         U.sync(this);
+        U.applySystemBars(this);
+        final int y = cfgSv != null ? cfgSv.getScrollY() : 0;
         paintedChips = 0;
+        ui.removeCallbacks(tick);
         mainV = buildMain();
         confV = buildConfig();
-        setContentView(inConf ? confV : mainV);
-        U.applySystemBars(this);
-        if (inConf) {
+        inConf = config;
+        setContentView(config ? confV : mainV);
+        if (config) {
             gates();
             updatePermBadges();
+            confV.post(() -> { if (cfgSv != null) cfgSv.scrollTo(0, y); });
         } else {
             draw();
         }
+        ui.post(tick);
         W.all(this);
     }
 
@@ -693,7 +699,7 @@ public class M extends Activity {
         super.onResume();
         if (mainV == null) return;
         ensureTimes(this);
-        if (U.isDark(this) != U.DARK) applyTheme(U.themeMode(this));
+        if (U.isDark(this) != U.DARK) themeChanged(inConf);
         watchdog(this);
         ui.removeCallbacks(tick);
         ui.post(tick);
@@ -767,16 +773,26 @@ public class M extends Activity {
 
         hdr.addView(hdrLeft, new LinearLayout.LayoutParams(0, -2, 1));
 
-        ImageView themeBtn = new ImageView(this);
-        themeBtn.setImageResource(R.drawable.ic_theme);
-        themeBtn.setColorFilter(U.TXT);
-        themeBtn.setPadding(U.dp(this, 10), U.dp(this, 10), U.dp(this, 10), U.dp(this, 10));
-        themeBtn.setBackground(U.ripple(this, U.CARD, U.STROKE, 20));
-        themeBtn.setContentDescription("Switch theme");
-        themeBtn.setOnClickListener(v -> applyTheme(U.DARK ? 1 : 2));
+        modeBtn = new ImageView(this);
+        modeBtn.setImageResource(on(this, "sys", true) ? R.drawable.ic_auto : (U.light ? R.drawable.ic_sun : R.drawable.ic_moon));
+        modeBtn.setColorFilter(U.TXT);
+        modeBtn.setPadding(U.dp(this, 10), U.dp(this, 10), U.dp(this, 10), U.dp(this, 10));
+        modeBtn.setBackground(U.ripple(this, U.CARD, U.STROKE, 20));
+        modeBtn.setContentDescription("Switch theme (hold for Follow system)");
+        modeBtn.setOnClickListener(v -> {
+            U.tap(v);
+            sp(this).edit().putBoolean("sys", false).putBoolean("lm", U.DARK).apply();
+            U.reveal(this, v, () -> themeChanged(false));
+        });
+        modeBtn.setOnLongClickListener(v -> {
+            U.tick(v);
+            sp(this).edit().putBoolean("sys", !on(this, "sys", true)).apply();
+            U.reveal(this, v, () -> themeChanged(false));
+            return true;
+        });
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(U.dp(this, 40), U.dp(this, 40));
         tbLp.rightMargin = U.dp(this, 8);
-        hdr.addView(themeBtn, tbLp);
+        hdr.addView(modeBtn, tbLp);
 
         ImageView gear = new ImageView(this);
         gear.setImageResource(R.drawable.ic_settings);
@@ -784,7 +800,7 @@ public class M extends Activity {
         gear.setPadding(U.dp(this, 10), U.dp(this, 10), U.dp(this, 10), U.dp(this, 10));
         gear.setBackground(U.ripple(this, U.CARD, U.STROKE, 20));
         gear.setContentDescription("Settings");
-        gear.setOnClickListener(v -> showConfig(true));
+        gear.setOnClickListener(v -> { U.tap(v); showConfig(true); });
         hdr.addView(gear, new LinearLayout.LayoutParams(U.dp(this, 40), U.dp(this, 40)));
         content.addView(hdr);
 
@@ -1205,7 +1221,7 @@ public class M extends Activity {
         backBtn.setPadding(U.dp(this, 10), U.dp(this, 10), U.dp(this, 10), U.dp(this, 10));
         backBtn.setBackground(U.ripple(this, 0, 0, 12));
         backBtn.setContentDescription("Back");
-        backBtn.setOnClickListener(v -> showConfig(false));
+        backBtn.setOnClickListener(v -> { U.tap(v); showConfig(false); });
         topBar.addView(backBtn, new LinearLayout.LayoutParams(U.dp(this, 44), U.dp(this, 44)));
 
         TextView title = U.txt(this, "Settings", 19f, U.TXT, true);
@@ -1225,7 +1241,15 @@ public class M extends Activity {
         // 0. Appearance
         f.addView(U.sectionLabel(this, "Appearance"));
         LinearLayout appCard = U.card(this);
-        appCard.addView(appearanceRow());
+        appCard.addView(switchRow("sys", true, "Follow system", "Match the phone's light or dark mode"));
+        appCard.addView(U.divider(this));
+        appCard.addView(switchRow("hc", false, "High contrast", "Stronger outlines and text in your current theme"));
+        appCard.addView(U.divider(this));
+        appCard.addView(switchRow("hap", true, "Haptics", "Subtle taps when pressing buttons and switches"));
+        appCard.addView(U.divider(this));
+        appCard.addView(themeRow("athm", "Dark mode theme"));
+        appCard.addView(U.divider(this));
+        appCard.addView(themeRow("lthm", "Light mode theme"));
         f.addView(appCard);
 
         // 1. Display
@@ -1289,6 +1313,10 @@ public class M extends Activity {
         // 6. Home Screen Widget
         f.addView(U.sectionLabel(this, "Home Screen Widget"));
         LinearLayout widCard = U.card(this);
+        widCard.addView(themeRow("wthm", "Widget theme"));
+        widCard.addView(U.divider(this));
+        widCard.addView(switchRow("wtbg", false, "Transparent background", "Show the widget directly over your wallpaper"));
+        widCard.addView(U.divider(this));
         widCard.addView(switchRow("wcd", true, "Show countdown on widget", "Live countdown under the next prayer"));
         widCard.addView(U.divider(this));
         widCard.addView(switchRow("wl3", false, "Show Last 1/3 on widget", "Appears when widget height has extra room"));
@@ -1387,6 +1415,7 @@ public class M extends Activity {
         f.addView(aboutCard, abLp);
 
         ScrollView sv = new ScrollView(this);
+        cfgSv = sv;
         sv.addView(f);
         outer.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -1395,31 +1424,53 @@ public class M extends Activity {
     }
 
     // ---------- config row builders ----------
-    LinearLayout appearanceRow() {
+    View themeRow(final String key, String label) {
         LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setOrientation(LinearLayout.VERTICAL);
         r.setPadding(U.dp(this, 18), U.dp(this, 14), U.dp(this, 18), U.dp(this, 14));
-        r.addView(U.txt(this, "Theme", 15f, U.TXT, false), new LinearLayout.LayoutParams(0, -2, 1));
-
-        LinearLayout seg = new LinearLayout(this);
-        seg.setOrientation(LinearLayout.HORIZONTAL);
-        seg.setBackground(U.round(U.SEG_BG, U.STROKE, U.dp(this, 12)));
-        seg.setPadding(U.dp(this, 3), U.dp(this, 3), U.dp(this, 3), U.dp(this, 3));
-
-        int cur = U.themeMode(this);
-        String[] labels = {"Auto", "Light", "Dark"};
-        for (int i = 0; i < 3; i++) {
-            final int mode = i;
-            boolean sel = (cur == i);
-            TextView b = U.txt(this, labels[i], 12.5f, sel ? U.ACCENT_ON : U.TXT_DIM, true);
-            b.setPadding(U.dp(this, 12), U.dp(this, 6), U.dp(this, 12), U.dp(this, 6));
-            if (sel) b.setBackground(U.round(U.ACCENT, 0, U.dp(this, 9)));
-            b.setOnClickListener(v -> applyTheme(mode));
-            seg.addView(b);
-        }
-        r.addView(seg);
+        r.addView(U.txt(this, label, 14.5f, U.TXT, false));
+        final U.Flow fl = new U.Flow(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = U.dp(this, 10);
+        r.addView(fl, lp);
+        final boolean lt = key.equals("lthm");
+        final int lo = lt ? -1 : 0;
+        final int def = key.equals("athm") ? 12 : key.equals("wthm") ? 0 : -1;
+        final int cur = val(this, key, def, lo, U.PAL.length - 1);
+        final int[] shown = {0};
+        new Runnable() {
+            @Override public void run() {
+                fl.removeAllViews();
+                fl.addView(themePill(key, cur, cur));
+                int n = 0;
+                if (lt && cur != -1 && shown[0] > 0) { fl.addView(themePill(key, -1, cur)); n++; }
+                for (int j = 0; j < U.ORDER.length && n < shown[0]; j++) {
+                    if (U.ORDER[j] != cur) { fl.addView(themePill(key, U.ORDER[j], cur)); n++; }
+                }
+                if (shown[0] < U.PAL.length - 1 - lo) {
+                    TextView more = U.txt(M.this, "More \u203A", 12.5f, U.TXT_DIM, true);
+                    more.setPadding(U.dp(M.this, 12), U.dp(M.this, 7), U.dp(M.this, 12), U.dp(M.this, 7));
+                    more.setBackground(U.round(0, U.STROKE, U.dp(M.this, 99)));
+                    more.setOnClickListener(v -> { U.tap(v); shown[0] += 3; run(); });
+                    fl.addView(more);
+                }
+            }
+        }.run();
         return r;
+    }
+
+    TextView themePill(final String key, final int i, int cur) {
+        boolean sel = i == cur;
+        TextView p = U.txt(this, i < 0 ? "Auto" : U.THEME[i], 12.5f, sel ? U.ACCENT_ON : U.TXT_DIM, true);
+        p.setPadding(U.dp(this, 12), U.dp(this, 7), U.dp(this, 12), U.dp(this, 7));
+        p.setBackground(U.round(sel ? U.ACCENT : U.SEG_BG, sel ? 0 : U.STROKE, U.dp(this, 99)));
+        p.setOnClickListener(v -> {
+            U.tap(v);
+            sp(this).edit().putInt(key, i).apply();
+            if (key.equals("wthm")) { W.all(this); themeChanged(true); }
+            else U.reveal(this, v, () -> themeChanged(true));
+        });
+        return p;
     }
 
     LinearLayout switchRow(final String key, boolean def, String title, String subtitle) {
@@ -1442,7 +1493,10 @@ public class M extends Activity {
         U.styleSwitch(sw);
         sw.setChecked(on(this, key, def));
         sw.setOnCheckedChangeListener((v, isOn) -> {
+            U.tap(v);
             sp(this).edit().putBoolean(key, isOn).apply();
+            if (key.equals("sys") || key.equals("hc")) { v.post(() -> U.reveal(this, v, () -> themeChanged(true))); return; }
+            if (key.equals("hap")) { U.hap = isOn; return; }
             if (isOn && (key.equals("az") || key.equals("ri") || key.equals("np") || key.equals("ti") || key.equals("ka"))) askNotif();
             if (key.equals("ka")) keep(this);
             if (key.equals("dnd") && !isOn) {
@@ -1555,8 +1609,8 @@ public class M extends Activity {
         };
         paint.run();
 
-        bOn.setOnClickListener(v -> { sp(this).edit().putBoolean(key, true).apply(); paint.run(); W.all(this); });
-        bOff.setOnClickListener(v -> { sp(this).edit().putBoolean(key, false).apply(); paint.run(); W.all(this); });
+        bOn.setOnClickListener(v -> { U.tap(v); sp(this).edit().putBoolean(key, true).apply(); paint.run(); W.all(this); });
+        bOff.setOnClickListener(v -> { U.tap(v); sp(this).edit().putBoolean(key, false).apply(); paint.run(); W.all(this); });
         r.addView(seg);
         return r;
     }
@@ -1668,7 +1722,7 @@ public class M extends Activity {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(U.dp(this, 16), U.dp(this, 13), U.dp(this, 16), U.dp(this, 13));
         r.setBackground(U.ripple(this, 0, 0, 12));
-        r.setOnClickListener(onClick);
+        r.setOnClickListener(v -> { U.tap(v); onClick.onClick(v); });
 
         LinearLayout tx = new LinearLayout(this);
         tx.setOrientation(LinearLayout.VERTICAL);
