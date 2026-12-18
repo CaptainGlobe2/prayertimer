@@ -105,17 +105,12 @@ public class M extends Activity {
     final View[] stateBar = new View[6];
     final View[] muteBtn = new View[6];
     TextView[] pNames = new TextView[5], pTags = new TextView[5], pAzaan = new TextView[5], pIqamah = new TextView[5];
-    final U.Grow[] pBox = new U.Grow[5];
-    U.Grow exFill;
     TextView termT, termSt;
-    int openK = -1, homeK = -1, pendingK = -1;
-    float expP, expP0, expPivot;
-    boolean expDrag, swiping, dragging;
+    boolean swiping, dragging;
     VelocityTracker vt;
     float dragX, dragY;
     BitmapDrawable pvSnap;
     int pvW, pvDir;
-    ValueAnimator expAnim, homeAnim;
     LinearLayout tomorrowRow;
     TextView tomorrowTime, l3Time, l3Left;
 
@@ -462,7 +457,6 @@ public class M extends Activity {
                     new Intent(c, T.class).setAction(OVD), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
         }
         nm.notify(NOTE, b.build());
-        if (overlay && !up) O.show(c, when, color, title);
     }
 
     static void cancelNote(Context c) { c.getSystemService(NotificationManager.class).cancel(NOTE); O.hide(); }
@@ -631,8 +625,6 @@ public class M extends Activity {
         U.bars(getWindow());
         final int y = cfgSv != null ? cfgSv.getScrollY() : 0;
         paintedChips = 0;
-        openK = homeK = pendingK = -1;
-        expP = 0f;
         stopSwipeAnim();
         ui.removeCallbacks(tick);
         mainV = U.term ? buildTerm() : buildMain();
@@ -801,7 +793,6 @@ public class M extends Activity {
     @Override protected void onPause() {
         super.onPause();
         O.front(false);
-        homeShut(false);
         stopSwipeAnim();
         ui.removeCallbacks(tick);
         if (mainV == null) return;
@@ -816,8 +807,6 @@ public class M extends Activity {
     @Override public void onBackPressed() {
         if (inConf) showConfig(false);
         else if (inMenu) showMenu(false);
-        else if (expP > 0f && !swiping) finishExp(expP, false);
-        else if (homeK >= 0 && expP == 0f) homeShut(true);
         else super.onBackPressed();
     }
 
@@ -910,20 +899,6 @@ public class M extends Activity {
         settings.setBackground(U.ripple(this, 0, 0, 12));
         settings.setOnClickListener(v -> { U.tap(v); inMenu = false; openConf(0); });
         card.addView(settings);
-        card.addView(U.divider(this));
-
-        TextView rem = U.txt(this, "Reminders", 16f, U.TXT, false);
-        rem.setPadding(U.dp(this, 16), U.dp(this, 16), U.dp(this, 16), U.dp(this, 16));
-        rem.setBackground(U.ripple(this, 0, 0, 12));
-        rem.setOnClickListener(v -> {
-            U.tap(v);
-            showMenu(false);
-            mainV.post(() -> {
-                if (!U.term && mainSv != null) { expBegin(); settleExp(true); }
-                else { openSecs.add("Reminders"); openConf(0); }
-            });
-        });
-        card.addView(rem);
 
         String[] mn = {"Widget", "Tools"};
         for (int i = 0; i < mn.length; i++) {
@@ -958,23 +933,10 @@ public class M extends Activity {
         if (vt == null) return super.dispatchTouchEvent(ev);
         vt.addMovement(ev);
         float dx = ev.getX() - dragX, dy = ev.getY() - dragY;
-        if (expDrag) {
-            float p = Math.max(0f, Math.min(1f, expP0 - dy / (mainSv.getHeight() * 0.35f)));
-            if (a == MotionEvent.ACTION_MOVE) applyExp(p);
-            else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                vt.computeCurrentVelocity(1000);
-                float vy = vt.getYVelocity();
-                boolean open = a == MotionEvent.ACTION_UP && (Math.abs(vy) > 800 && Math.abs(p - expP0) > 0.05f ? vy < 0 : p > 0.5f);
-                vt.recycle();
-                vt = null;
-                finishExp(p, open);
-            }
-            return true;
-        }
         if (!dragging) {
             int slop = ViewConfiguration.get(this).getScaledTouchSlop();
             if (a == MotionEvent.ACTION_MOVE && Math.abs(dx) > slop && Math.abs(dx) > 2 * Math.abs(dy)
-                    && (inMenu ? dx < 0 : dx > 0 && expP == 0f)) {
+                    && (inMenu ? dx < 0 : dx > 0)) {
                 dragging = true;
                 MotionEvent c = MotionEvent.obtain(ev);
                 c.setAction(MotionEvent.ACTION_CANCEL);
@@ -984,9 +946,6 @@ public class M extends Activity {
                 dx = 0;
                 if (inMenu) peekClose();
                 else peekMenu();
-            } else if (a == MotionEvent.ACTION_MOVE && !inMenu && Math.abs(dy) > 2 * slop && Math.abs(dy) > 2 * Math.abs(dx)
-                    && expStart(ev, dy < 0)) {
-                return true;
             } else {
                 if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
                     vt.recycle();
@@ -1013,9 +972,6 @@ public class M extends Activity {
     void stopSwipeAnim() {
         swiping = false;
         dragging = false;
-        expDrag = false;
-        if (expAnim != null) { expAnim.cancel(); expAnim = null; }
-        if (homeAnim != null) { homeAnim.cancel(); homeAnim = null; }
         if (vt != null) { vt.recycle(); vt = null; }
         if (cur() != null) cur().animate().cancel();
         endPeek();
@@ -1096,153 +1052,6 @@ public class M extends Activity {
         pvSnap = null;
     }
 
-    static int[] at(View v, View anc) {
-        int x = 0, y = 0;
-        while (v != null && v != anc) {
-            x += v.getLeft();
-            y += v.getTop();
-            v = v.getParent() instanceof View ? (View) v.getParent() : null;
-        }
-        return new int[]{x, y};
-    }
-
-    boolean expStart(MotionEvent ev, boolean up) {
-        if (U.term || mainSv == null || (expP == 0f ? !up : up || expP < 1f || mainSv.getScrollY() > expPivot + 1)) return false;
-        if (expP == 0f && homeK < 0 && (mainSv.canScrollVertically(1) || mainSv.canScrollVertically(-1))) return false;
-        MotionEvent c = MotionEvent.obtain(ev);
-        c.setAction(MotionEvent.ACTION_CANCEL);
-        super.dispatchTouchEvent(c);
-        c.recycle();
-        dragY = ev.getY();
-        expP0 = expP;
-        if (expP == 0f) expBegin();
-        expDrag = true;
-        return true;
-    }
-
-    void expBegin() {
-        if (homeAnim != null) homeAnim.end();
-        U.Fit fit = mainSv.fit;
-        View content = fit.getChildAt(0);
-        int w = schedCard.getWidth() - schedCard.getPaddingLeft() - schedCard.getPaddingRight(), sum = 0;
-        for (int k = 0; k < 5; k++) {
-            fillPills(k);
-            pBox[k].setVisibility(View.VISIBLE);
-            pBox[k].extra = 0;
-            sum += pBox[k].full(w);
-        }
-        if (homeK >= 0) sum -= pBox[homeK].getHeight();
-        int vh0 = mainSv.getHeight() - mainSv.getPaddingTop() - mainSv.getPaddingBottom();
-        int spare = vh0 - U.dp(this, 14) - (schedCard.getHeight() + sum);
-        if (spare > 0) {
-            for (U.Grow g : pBox) { g.extra = spare / 5; g.full(w); }
-            sum += spare / 5 * 5;
-        }
-        int top = at(schedCard, content)[1];
-        int vh = mainSv.getHeight() - mainSv.getPaddingTop() - mainSv.getPaddingBottom();
-        expPivot = top;
-        exFill.getChildAt(0).getLayoutParams().height = Math.max(1, top + vh - (content.getHeight() + sum));
-        exFill.setVisibility(View.VISIBLE);
-        fit.free = true;
-        fit.requestLayout();
-    }
-
-    void applyExp(float p) {
-        expP = p;
-        for (int k = 0; k < 5; k++) {
-            U.Grow g = pBox[k];
-            if (k != homeK) {
-                g.setP(p);
-                U.Flow fl = (U.Flow) g.getChildAt(0);
-                for (int i = 0; i < fl.getChildCount(); i++) {
-                    float q = Math.max(0f, Math.min(1f, p * 1.5f - 0.12f * Math.min(i, 6)));
-                    fl.getChildAt(i).setTranslationX(-(1 - q) * U.dp(this, 24));
-                }
-            } else {
-                g.setP(1f);
-                g.getChildAt(0).setAlpha(1f);
-            }
-        }
-        exFill.setP(p);
-        mainSv.scrollTo(0, Math.round(p * expPivot));
-    }
-
-    void finishExp(float p, boolean open) {
-        expDrag = false;
-        swiping = true;
-        expAnim = ValueAnimator.ofFloat(p, open ? 1f : 0f);
-        expAnim.setDuration(open ? 150 : 120);
-        expAnim.setInterpolator(new DecelerateInterpolator());
-        expAnim.addUpdateListener(a -> applyExp((float) a.getAnimatedValue()));
-        expAnim.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator a) {
-                expAnim = null;
-                swiping = false;
-                settleExp(open);
-            }
-        });
-        expAnim.start();
-    }
-
-    void settleExp(boolean open) {
-        expDrag = false;
-        applyExp(open ? 1f : 0f);
-        if (homeK >= 0) homeK = -1;
-        int then = pendingK;
-        pendingK = -1;
-        if (open) {
-            if (then >= 0) openK = then;
-            mainSv.post(() -> { if (expP == 1f) mainSv.scrollTo(0, Math.round(expPivot)); });
-            return;
-        }
-        openK = -1;
-        for (U.Grow g : pBox) g.setVisibility(View.GONE);
-        exFill.setVisibility(View.GONE);
-        mainSv.fit.free = false;
-        mainSv.requestLayout();
-        mainSv.scrollTo(0, 0);
-    }
-
-    void homeOpen(int k) {
-        homeShut(false);
-        homeK = k;
-        fillPills(k);
-        U.Grow g = pBox[k];
-        g.extra = 0;
-        g.setP(0f);
-        g.setVisibility(View.VISIBLE);
-        mainSv.fit.free = true;
-        mainSv.fit.requestLayout();
-        homeSlide(g, 0f, 1f, () -> g.requestRectangleOnScreen(new android.graphics.Rect(0, 0, g.getWidth(), g.getHeight())));
-    }
-
-    void homeShut(boolean animate) {
-        if (homeAnim != null) homeAnim.end();
-        if (homeK < 0 || expP != 0f) return;
-        final int k = homeK;
-        U.Grow g = pBox[k];
-        Runnable done = () -> {
-            homeK = -1;
-            g.setVisibility(View.GONE);
-            fillPills(k);
-            mainSv.fit.free = false;
-            mainSv.fit.requestLayout();
-        };
-        if (animate) homeSlide(g, 1f, 0f, done);
-        else done.run();
-    }
-
-    void homeSlide(final U.Grow g, float from, float to, final Runnable end) {
-        homeAnim = ValueAnimator.ofFloat(from, to);
-        homeAnim.setDuration(to > from ? 170 : 140);
-        homeAnim.setInterpolator(new DecelerateInterpolator());
-        homeAnim.addUpdateListener(a -> g.setP((float) a.getAnimatedValue()));
-        homeAnim.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator a) { homeAnim = null; end.run(); }
-        });
-        homeAnim.start();
-    }
-
     void toggleMuteOnce(int i) {
         long now = System.currentTimeMillis();
         LocalDate d = Instant.ofEpochMilli(now).atZone(P.Z).toLocalDate();
@@ -1259,67 +1068,7 @@ public class M extends Activity {
             sp(this).edit().putLong("mu" + i, until).apply();
             toast(P.name(i, d) + " muted for next prayer");
         }
-        if (homeK == i || expP > 0f) fillPills(i);
         draw();
-    }
-
-    U.Grow pillBox(final int i) {
-        U.Grow g = new U.Grow(this);
-        U.Flow fl = new U.Flow(this);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2);
-        lp.leftMargin = U.dp(this, 26);
-        lp.rightMargin = U.dp(this, 12);
-        lp.bottomMargin = U.dp(this, 10);
-        g.addView(fl, lp);
-        g.setVisibility(View.GONE);
-        return g;
-    }
-
-    void fillPills(final int i) {
-        if (pBox[i] == null) return;
-        U.Flow fl = (U.Flow) pBox[i].getChildAt(0);
-        fl.removeAllViews();
-        boolean mu = muted(this, i), pOn = prayerOn(this, i);
-        boolean az = on(this, "az", true), ri = on(this, "ri", true), iqa = on(this, "iqa", false);
-
-        TextView muPill = U.pill(this, mu ? "Muted once \u2713" : "Mute once",
-                mu ? U.WARN_BG : U.CARD_HI, mu ? U.WARN_STROKE : U.STROKE, mu ? U.WARN_TXT : U.TXT_DIM, 11.5f);
-        muPill.setOnClickListener(v -> { U.tap(v); toggleMuteOnce(i); });
-        fl.addView(muPill);
-
-        TextView enPill = U.pill(this, pOn ? "Prayer: On" : "Prayer: Off",
-                pOn ? U.ACCENT_SOFT : U.CARD_HI, pOn ? 0 : U.STROKE, pOn ? U.ACCENT_TXT : U.TXT_MUTED, 11.5f);
-        enPill.setOnClickListener(v -> {
-            U.tap(v);
-            int pm = (sp(this).getInt("pm", 31) ^ (1 << i)) & 31;
-            sp(this).edit().putInt("pm", pm).apply();
-            after(this);
-            fillPills(i);
-            draw();
-        });
-        fl.addView(enPill);
-
-        if (az) {
-            TextView azPill = U.pill(this, "Azaan: " + (rings(this, "azr") ? "Alarm" : "Single"),
-                    U.CARD_HI, U.STROKE, U.TXT_DIM, 11.5f);
-            azPill.setOnClickListener(v -> { U.tap(v); openSecs.add("Reminder Sound"); openConf(0); });
-            fl.addView(azPill);
-        }
-        if (ri) {
-            TextView biPill = U.pill(this, "-" + beforeIq(this) + "m Iqamah",
-                    U.CARD_HI, U.STROKE, U.TXT_DIM, 11.5f);
-            biPill.setOnClickListener(v -> { U.tap(v); openSecs.add("Reminders"); openConf(0); });
-            fl.addView(biPill);
-        }
-        if (iqa) {
-            TextView iqNow = U.pill(this, "At Iqamah", U.CARD_HI, U.STROKE, U.TXT_DIM, 11.5f);
-            iqNow.setOnClickListener(v -> { U.tap(v); openSecs.add("Iqamah (After Azaan)"); openConf(0); });
-            fl.addView(iqNow);
-        }
-
-        TextView iqPill = U.pill(this, "Iqamah +" + iq(this, i) + "m", U.CARD_HI, U.STROKE, U.TXT_DIM, 11.5f);
-        iqPill.setOnClickListener(v -> { U.tap(v); openSecs.add("Iqamah (After Azaan)"); openConf(0); });
-        fl.addView(iqPill);
     }
 
     // ---------- main screen UI ----------
@@ -1536,23 +1285,13 @@ public class M extends Activity {
             r.addView(timesCol);
 
             final int k = i;
-            LinearLayout blk = new LinearLayout(this);
-            blk.setOrientation(LinearLayout.VERTICAL);
-            blk.setClipChildren(false);
-            blk.addView(r);
-            blk.addView(pBox[i] = pillBox(i));
-            blk.setOnClickListener(v -> {
-                U.tap(v);
-                if (expP == 0f && !swiping) homeOpen(k);
-                else if (expP == 1f) openK = openK == k ? -1 : k;
-            });
-            blk.setOnLongClickListener(v -> { U.tick(v); toggleMuteOnce(k); return true; });
-            pRows[i] = blk;
+            r.setOnLongClickListener(v -> { U.tick(v); toggleMuteOnce(k); return true; });
+            pRows[i] = r;
             pNames[i] = nm;
             pTags[i] = tag;
             pAzaan[i] = az;
             pIqamah[i] = iq;
-            schedCard.addView(blk);
+            schedCard.addView(r);
         }
 
         tomorrowDivider = U.divider(this);
@@ -1603,11 +1342,6 @@ public class M extends Activity {
         schedCard.addView(l3Row);
         content.addView(schedCard);
 
-        exFill = new U.Grow(this);
-        exFill.addView(new View(this), new FrameLayout.LayoutParams(-1, 1));
-        exFill.setVisibility(View.GONE);
-        content.addView(exFill);
-
         mainSv = new U.FitScroll(this);
         mainSv.fit.stretch = this::stretchHome;
         mainSv.fit.addView(content);
@@ -1621,7 +1355,7 @@ public class M extends Activity {
         int n = l3Row.getVisibility() == View.VISIBLE ? 6 : 5;
         int row = spare * 3 / 4 / (n * 2);
         for (int k = 0; k < 6; k++) {
-            View r = k < 5 ? pRows[k].getChildAt(0) : l3Row;
+            View r = k < 5 ? pRows[k] : l3Row;
             int v = U.dp(this, 11) + (k < n ? row : 0);
             r.setPadding(r.getPaddingLeft(), v, r.getPaddingRight(), v);
         }
@@ -2022,7 +1756,8 @@ public class M extends Activity {
         // 2c. Overlay
         f.addView(U.sectionLabel(this, "Overlay"));
         LinearLayout ovCard = U.card(this);
-        ovCard.addView(switchRow("ov", false, "Floating countdown overlay", "Shows a click-through countdown over other apps"));
+        ovCard.addView(switchRow("ov", false, "Floating countdown overlay",
+                "Shows countdown from azaan until 5 min before iqamah (over other apps)"));
         ovCard.addView(U.divider(this));
         TextView ovEdit = U.pill(this, "\u270E Edit", U.ACCENT_SOFT, 0, U.ACCENT_TXT, 12f);
         ovCard.addView(permRow("Overlay position and size", "Drag, pinch and snap on a preview", ovEdit,

@@ -227,6 +227,7 @@ public class K extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        O.front(true);
         current = new WeakReference<>(this);
         title.removeCallbacks(watch);
         title.postDelayed(watch, 1000);
@@ -234,6 +235,7 @@ public class K extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
+        O.front(false);
         title.removeCallbacks(watch);
     }
 

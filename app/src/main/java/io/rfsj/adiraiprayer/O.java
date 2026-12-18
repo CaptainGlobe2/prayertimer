@@ -19,7 +19,7 @@ import android.widget.TextView;
 final class O {
     private static LinearLayout v;
     private static WindowManager wm;
-    private static long target;
+    private static long target, stopAt;
     private static String label = "";
     // Count-up after the iqamah: the time since the azaan, until upEnd. upHeld = hidden while an alarm rings.
     private static boolean up, upOn, upHeld;
@@ -31,7 +31,7 @@ final class O {
     private static final Runnable tick = O::update;
     // The app's own screen is in front: the overlay stays hidden. `wanted` remembers what to bring back afterwards.
     private static boolean front, wanted, wCu;
-    private static long wWhen;
+    private static long wWhen, wStop;
     private static int wColor;
     private static String wTitle = "";
     private static Context wCtx;
@@ -46,8 +46,9 @@ final class O {
 
     private static void reshow() {
         if (!wanted || front) return;
-        if (wCu ? System.currentTimeMillis() >= upEnd : wWhen <= System.currentTimeMillis()) { wanted = false; return; }
-        show(wCtx, wWhen, wColor, wTitle, wCu);
+        long now = System.currentTimeMillis();
+        if (wCu ? now >= upEnd : (wWhen <= now || wStop <= now)) { wanted = false; return; }
+        show(wCtx, wWhen, wColor, wTitle, wCu, wStop);
     }
 
     /** "PRAYER NAME IN" above a big timer; shared with the position editor so both look identical. */
@@ -95,13 +96,15 @@ final class O {
         return new int[]{m.widthPixels, m.heightPixels};
     }
 
-    static void show(Context c, long when, int color, String title) { show(c, when, color, title, false); }
+    static void show(Context c, long when, int color, String title) { show(c, when, color, title, false, when); }
+
+    static void show(Context c, long when, int color, String title, long stop) { show(c, when, color, title, false, stop); }
 
     /** Counts up the time since this azaan until `end`; hold = an alarm is ringing, so show nothing yet. */
     static void showUp(Context c, long since, long end, int color, String name, boolean hold) {
         upOn = true; upHeld = hold; upSince = since; upEnd = end; upColor = color; upName = name;
         upCtx = c.getApplicationContext();
-        if (!hold) show(upCtx, since, color, name, true);
+        if (!hold) show(upCtx, since, color, name, true, end);
     }
 
     /** An alarm starts ringing: hide the count-up. */
@@ -109,22 +112,23 @@ final class O {
 
     /** The alarm was snoozed or ran out: show the count-up again. */
     static void release() {
-        if (upOn && upHeld && System.currentTimeMillis() < upEnd) { upHeld = false; show(upCtx, upSince, upColor, upName, true); }
+        if (upOn && upHeld && System.currentTimeMillis() < upEnd) { upHeld = false; show(upCtx, upSince, upColor, upName, true, upEnd); }
     }
 
     /** The alarm was stopped: no count-up. */
     static void drop() { if (upOn && upHeld) { upOn = false; hide(); } }
 
-    private static void show(Context c, long when, int color, String title, boolean cu) {
+    private static void show(Context c, long when, int color, String title, boolean cu, long stop) {
         if (!cu) upOn = false;                       // a new countdown replaces the count-up
         if (!Settings.canDrawOverlays(c)) { hide(); return; }
         Context a = c.getApplicationContext();
-        wanted = true; wCu = cu; wWhen = when; wColor = color; wTitle = title; wCtx = a;
+        wanted = true; wCu = cu; wWhen = when; wStop = stop; wColor = color; wTitle = title; wCtx = a;
         if (front) return;
         h.post(() -> {
             hideNow();
             up = cu;
             target = when;
+            stopAt = stop;
             label = (cu ? "Since " + title + " azaan" : title + " in").toUpperCase();
             wm = a.getSystemService(WindowManager.class);
             v = make(a, color);
@@ -144,7 +148,7 @@ final class O {
     private static void update() {
         if (v == null) return;
         long now = System.currentTimeMillis(), left = up ? now - target : target - now;
-        if (up ? now >= upEnd : left <= 0) { hideNow(); return; }
+        if (up ? now >= upEnd : (left <= 0 || now >= stopAt)) { wanted = false; hideNow(); return; }
         Context c = v.getContext();
         int[] s = screen(c);
         fit(v, label, P.leftClock(up ? left : left + 999), M.val(c, "ovs", 48, 10, 1000), s[0], s[1]);
