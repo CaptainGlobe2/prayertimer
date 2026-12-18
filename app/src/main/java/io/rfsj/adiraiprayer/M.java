@@ -1,19 +1,14 @@
 package io.rfsj.adiraiprayer;
 
 import android.app.Activity;
-import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.AlarmManager;
-import android.app.ApplicationExitInfo;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.job.JobInfo;
 import android.app.job.JobScheduler;
-import android.app.usage.UsageStatsManager;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -162,18 +157,6 @@ public class M extends Activity {
         return a != null ? a : c;
     }
 
-    static TextView logView;
-
-    static void logEvt(Context c, String msg) {
-        c = app(c);
-        String ts = Instant.now().atZone(P.Z).format(DateTimeFormatter.ofPattern("dd MMM HH:mm:ss", Locale.ENGLISH));
-        String prev = sp(c).getString("log", "");
-        String[] lines = prev.isEmpty() ? new String[0] : prev.split("\n");
-        StringBuilder sb = new StringBuilder(ts).append(" • ").append(msg);
-        for (int i = 0; i < Math.min(14, lines.length); i++) sb.append('\n').append(lines[i]);
-        sp(c).edit().putString("log", sb.toString()).commit();
-    }
-
     static int ringReq(long fireAt, int kind, int idx) {
         long mins = fireAt / 60000L;
         int slotInWeek = (int) ((mins % 10080L + 10080L) % 10080L);
@@ -301,23 +284,15 @@ public class M extends Activity {
         }
     }
 
-    static void watchdog(Context c) { watchdog(c, false); }
-
-    static void watchdog(Context c, boolean fromJob) {
+    static void watchdog(Context c) {
         c = app(c);
         ensureTimes(c);
         ensureWatchdog(c);
         long now = System.currentTimeMillis();
-        if (fromJob) sp(c).edit().putLong("wd_last", now).commit();
         long nra = sp(c).getLong("nra", 0);
-        String nrn = sp(c).getString("nrn", "");
-        if (nra <= 0) {
-            schedule(c, now * 8 + 7);
-        } else if (nra <= now - 90_000L && !L.running) {
-            logEvt(c, "Watchdog" + (fromJob ? "(job)" : "") + ": missed " + nrn + " (" + fmt(c, P.hm(nra)) + ") — re-arming");
+        if (nra <= 0 || (nra <= now - 90_000L && !L.running)) {
             schedule(c, now * 8 + 7);
         } else if (nra > now && !isArmed(c)) {
-            if (!nrn.isEmpty()) logEvt(c, "Watchdog" + (fromJob ? "(job)" : "") + ": phone cleared " + nrn + " — re-arming");
             scheduleRing(c, true);
             scheduleSilent(c);
         }
@@ -543,7 +518,6 @@ public class M extends Activity {
     // ---------- lifecycle ----------
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        installCrashLog();
         try {
             U.sync(this);
             ensureTimes(this);
@@ -566,21 +540,6 @@ public class M extends Activity {
             err.setBackgroundColor(0xFF111111);
             setContentView(err);
         }
-    }
-
-    private static boolean crashHooked;
-
-    private void installCrashLog() {
-        if (crashHooked) return;
-        crashHooked = true;
-        final Context appCtx = app(this);
-        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-            try {
-                logEvt(appCtx, "CRASH " + e.getClass().getSimpleName() + ": " + e.getMessage());
-            } catch (Throwable ignored) {}
-            if (prev != null) prev.uncaughtException(t, e);
-        });
     }
 
     void applyTheme(int mode) {
@@ -1368,7 +1327,7 @@ public class M extends Activity {
                 v -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())))));
 
         relCard.addView(U.divider(this));
-        relCard.addView(permRow("Auto-start / background activity", "Needed on some phones so cleared apps can still remind you", null,
+        relCard.addView(permRow("Auto-start / background power", "Allow Autostart and High background power so alarms never stop", null,
                 v -> openAutoStart()));
 
         relCard.addView(U.divider(this));
@@ -1404,25 +1363,12 @@ public class M extends Activity {
             testStatus.setVisibility(View.VISIBLE);
             testStatus.setText("Test armed. Lock your phone or open another app; it will show & sound in 10 seconds.");
         });
-        testCard.addView(btnTestCd, U.rowLp(this, 8));
-
-        TextView btnCopyDiag = U.actionBtn(this, "Copy diagnostics", false, v -> {
-            ClipboardManager cm = getSystemService(ClipboardManager.class);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Adirai Prayer Diagnostics", buildDiagText()));
-            testStatus.setVisibility(View.VISIBLE);
-            testStatus.setText("Diagnostics copied to clipboard.");
-        });
-        testCard.addView(btnCopyDiag);
+        testCard.addView(btnTestCd);
 
         testStatus = U.txt(this, "", 12f, U.ACCENT_TXT, false);
         testStatus.setPadding(U.dp(this, 4), U.dp(this, 10), U.dp(this, 4), 0);
         testStatus.setVisibility(View.GONE);
         testCard.addView(testStatus);
-
-        logView = U.txt(this, "", 11.5f, U.TXT_MUTED, false);
-        logView.setPadding(U.dp(this, 4), U.dp(this, 10), U.dp(this, 4), 0);
-        logView.setLineSpacing(0, 1.25f);
-        testCard.addView(logView);
         f.addView(testCard);
 
         LinearLayout aboutCard = U.card(this);
@@ -1768,89 +1714,6 @@ public class M extends Activity {
             boolean hidden = isKeepHidden(this);
             setBadge(kaBadge, guardOn && hidden, "Hidden ✓", guardOn ? "Visible" : "Guard off");
         }
-        if (logView != null) logView.setText(buildDiagText());
-    }
-
-    private static String bucketName(int b) {
-        if (b <= 5) return "EXEMPT(" + b + ")";
-        if (b <= 10) return "ACTIVE(" + b + ")";
-        if (b <= 20) return "WORKING(" + b + ")";
-        if (b <= 30) return "FREQUENT(" + b + ")";
-        if (b <= 40) return "RARE(" + b + ")";
-        return "RESTRICTED(" + b + ")";
-    }
-
-    private static String exitReasonName(int r) {
-        switch (r) {
-            case ApplicationExitInfo.REASON_EXIT_SELF: return "EXIT_SELF";
-            case ApplicationExitInfo.REASON_SIGNALED: return "SIGNALED";
-            case ApplicationExitInfo.REASON_LOW_MEMORY: return "LOW_MEMORY";
-            case ApplicationExitInfo.REASON_CRASH: return "CRASH";
-            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "NATIVE_CRASH";
-            case ApplicationExitInfo.REASON_ANR: return "ANR";
-            case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "INIT_FAIL";
-            case ApplicationExitInfo.REASON_PERMISSION_CHANGE: return "PERM_CHANGE";
-            case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "EXCESSIVE_RES";
-            case ApplicationExitInfo.REASON_USER_REQUESTED: return "USER_REQ";
-            case ApplicationExitInfo.REASON_USER_STOPPED: return "USER_STOP";
-            case ApplicationExitInfo.REASON_DEPENDENCY_DIED: return "DEP_DIED";
-            case ApplicationExitInfo.REASON_FREEZER: return "FROZEN";
-            default: return "OS_KILL(" + r + ")";
-        }
-    }
-
-    String buildDiagText() {
-        long now = System.currentTimeMillis();
-        long nra = sp(this).getLong("nra", 0);
-        String nrn = sp(this).getString("nrn", "");
-        boolean armed = isArmed(this);
-        String status = nra > now && !nrn.isEmpty()
-                ? (armed ? "Verified in Android: " : "⚠ Not armed in Android: ") + nrn + " at " + fmt(this, P.hm(nra))
-                : "No AlarmClock armed";
-        String guardTxt = on(this, "ka", false)
-                ? (isKeepHidden(this) ? "ON (icon hidden)" : "ON (icon visible)")
-                : "OFF";
-        StringBuilder sb = new StringBuilder();
-        sb.append(status)
-                .append("\nDevice: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
-                .append(" (Android ").append(Build.VERSION.RELEASE).append(" / SDK ").append(Build.VERSION.SDK_INT).append(')')
-                .append("\nGuard: ").append(guardTxt).append(" • Service alive: ").append(S.running ? "YES" : "NO");
-
-        ActivityManager am = getSystemService(ActivityManager.class);
-        UsageStatsManager usm = getSystemService(UsageStatsManager.class);
-        if (Build.VERSION.SDK_INT >= 28 && am != null) {
-            sb.append(" • BgRestricted: ").append(am.isBackgroundRestricted() ? "YES" : "NO");
-        }
-        if (Build.VERSION.SDK_INT >= 28 && usm != null) {
-            sb.append("\nStandby bucket: ").append(bucketName(usm.getAppStandbyBucket()));
-        }
-        JobScheduler js = getSystemService(JobScheduler.class);
-        long wdLast = sp(this).getLong("wd_last", 0);
-        String wdTxt = wdLast > 0
-                ? Instant.ofEpochMilli(wdLast).atZone(P.Z).format(DateTimeFormatter.ofPattern("dd MMM HH:mm", Locale.ENGLISH))
-                : "never";
-        sb.append(" • Watchdog job: ").append(js != null && js.getPendingJob(WATCHDOG_JOB) != null ? "scheduled" : "MISSING")
-                .append(" (last: ").append(wdTxt).append(')');
-
-        if (Build.VERSION.SDK_INT >= 30 && am != null) {
-            try {
-                List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(getPackageName(), 0, 4);
-                if (!exits.isEmpty()) {
-                    sb.append("\n\nLast OS process exits:");
-                    DateTimeFormatter tf = DateTimeFormatter.ofPattern("dd MMM HH:mm", Locale.ENGLISH);
-                    for (ApplicationExitInfo ex : exits) {
-                        String t = Instant.ofEpochMilli(ex.getTimestamp()).atZone(P.Z).format(tf);
-                        sb.append('\n').append(t).append(" • ").append(exitReasonName(ex.getReason()));
-                        String desc = ex.getDescription();
-                        if (desc != null && !desc.isEmpty()) sb.append(" (").append(desc).append(')');
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
-
-        String lg = sp(this).getString("log", "");
-        if (!lg.isEmpty()) sb.append("\n\nRecent activity:\n").append(lg);
-        return sb.toString();
     }
 
     void setBadge(TextView b, boolean ok, String okTxt, String warnTxt) {

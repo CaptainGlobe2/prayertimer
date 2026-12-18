@@ -6,7 +6,7 @@ import android.app.job.JobService;
 /** Periodic OS-persisted watchdog that re-arms prayer alarms if the phone cleared or missed them. */
 public class J extends JobService {
     @Override public boolean onStartJob(JobParameters params) {
-        M.watchdog(this, true);
+        M.watchdog(this);
         return false;
     }
 

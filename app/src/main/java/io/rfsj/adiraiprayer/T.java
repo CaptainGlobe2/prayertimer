@@ -15,7 +15,6 @@ public class T extends BroadcastReceiver {
         if (M.TEST.equals(a)) {
             app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:test").acquire(15000);
             M.cancelNote(app);
-            M.logEvt(app, "Test reminder fired");
             M.alert(app, "Test reminder", "Your before-iqamah reminder sounds like this", M.col(2), M.rings(app, "rir"), 30000);
             return;
         }
@@ -52,21 +51,15 @@ public class T extends BroadcastReceiver {
                     M.note(app, n + " Iqamah", "Iqamah at " + M.fmt(app, P.hm(iqAt)), iqAt, iqAt - now, M.col(p));
                 else M.cancelNote(app);
                 if (fresh && (third ? M.on(app, "l3r", false) : M.on(app, "az", true))) {
-                    M.logEvt(app, "Alert: " + n + (third ? "" : " Azaan"));
                     M.alert(app, third ? "Last third of the night" : n + " Azaan",
                             third ? "It has started" : "Iqamah at " + M.fmt(app, P.hm(iqAt)), M.col(p),
                             M.rings(app, "azr"), third ? 30000 : iqAt - now);
-                } else {
-                    M.logEvt(app, "Skipped stale k=1: " + n);
                 }
             } else if (k == 4) {
                 long left = iqAt - now;
                 if (fresh && left > 0 && M.beforeIq(app) > 0) {
-                    M.logEvt(app, "Alert: " + n + " before Iqamah");
                     M.alert(app, n + " Iqamah in " + Math.max(1, Math.round(left / 60000f)) + " min",
                             "Iqamah at " + M.fmt(app, P.hm(iqAt)), M.col(p), M.rings(app, "rir"), left);
-                } else {
-                    M.logEvt(app, "Skipped k=4: " + n);
                 }
             } else if (k == 5) {
                 M.stopAlert(app);
@@ -88,7 +81,6 @@ public class T extends BroadcastReceiver {
         }
 
         // BOOT_COMPLETED, QUICKBOOT_POWERON, MY_PACKAGE_REPLACED, TIME_SET, TIMEZONE_CHANGED
-        M.logEvt(app, "Rescheduled: " + a);
         M.after(app);
     }
 }
