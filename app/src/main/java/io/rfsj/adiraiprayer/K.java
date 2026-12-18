@@ -95,7 +95,7 @@ public class K extends Activity {
             p.setTextSize(size);
             p.setColor(hx < mid ? snz : U.ACCENT);
             c.drawCircle(hx, cy, r, p);
-            p.setColor(U.ACCENT_ON);
+            p.setColor(U.ON_ACCENT);
             p.setStrokeWidth(U.dp(getContext(), 2.5f));
             p.setStrokeCap(Paint.Cap.ROUND);
             for (int i = -1; i <= 1; i++) c.drawLine(hx + i * r * 0.3f, cy - r * 0.35f, hx + i * r * 0.3f, cy + r * 0.35f, p);

@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -23,23 +24,14 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewAnimationUtils;
 import android.view.ViewGroup;
-import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
-import java.util.Locale;
-import java.util.function.IntConsumer;
-
-/** Multi-theme UI helpers (13 Light/Dark palettes, high contrast, haptics, circular reveal, and spatial containers). */
+/** Lightweight pure-Android UI primitives: rounded cards, pills, switches, and clean typography. */
 final class U {
-    static boolean DARK = true;
-    static boolean light, hc, term;
-    static boolean hap = true;
-
     static int BG = 0xFF0A0F14;
     static int CARD = 0xFF131B24;
     static int CARD_HI = 0xFF1A2633;
@@ -50,17 +42,14 @@ final class U {
     static int ACCENT_SOFT = 0x2610B981;
     static int ACCENT_TXT = 0xFF34D399;
     static int ACCENT_ON = 0xFF06281E;
-    static int WARN_BG = 0x26F59E0B;
-    static int WARN_STROKE = 0x66F59E0B;
-    static int WARN_TXT = 0xFFFBBF24;
-    static int TXT = 0xFFF1F5F9;
-    static int TXT_DIM = 0xFF94A3B8;
-    static int TXT_MUTED = 0xFF64748B;
-    static int RIPPLE = 0x22FFFFFF;
+    static int ON_ACCENT = 0xFF06281E;
+    static boolean term, light, hc;
+    static boolean DARK = true;
 
-    /** Order: BG, CARD, CARD_HI, STROKE, DIVIDER, ACCENT, ACCENT_TXT, TXT, TXT_DIM, TXT_MUTED. Index 0 is Emerald, 1 Terminal, 12 Midnight. */
+    /** Order: BG, CARD, CARD_HI, STROKE, DIVIDER, ACCENT, ACCENT_TXT, TXT, TXT_DIM, TXT_MUTED. Index 0 is the default, 1 the plain monospace Terminal. */
     static final String[] THEME = {"Emerald", "Terminal", "Monokai", "Dracula", "Nord", "Solarized", "Gruvbox", "Tokyo Night",
             "One Dark", "Catppuccin", "GitHub Dark", "Ros\u00E9 Pine", "Midnight"};
+    /** Order the pills are listed in; saved choices are PAL indexes, so those never move. */
     static final int[] ORDER = {0, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
     static final int[][] PAL = {
             {0xFF0A0F14, 0xFF131B24, 0xFF1A2633, 0xFF22303D, 0xFF1C2733, 0xFF10B981, 0xFF34D399, 0xFFF1F5F9, 0xFF94A3B8, 0xFF64748B},
@@ -77,6 +66,8 @@ final class U {
             {0xFF191724, 0xFF1F1D2E, 0xFF26233A, 0xFF403D52, 0xFF2A273F, 0xFFC4A7E7, 0xFFEBBCBA, 0xFFE0DEF4, 0xFF908CAA, 0xFF6E6A86},
             {0xFF000000, 0xFF000000, 0xFF000000, 0xFF222222, 0xFF161616, 0xFF10B981, 0xFF34D399, 0xFFF1F5F9, 0xFF94A3B8, 0xFF64748B},
     };
+
+    /** Light variant of each PAL entry, same indexes. */
     static final int[][] PAL_L = {
             {0xFFF5F7FA, 0xFFFFFFFF, 0xFFEAF0F4, 0xFFD5DEE6, 0xFFE2E8EE, 0xFF047857, 0xFF047857, 0xFF0F172A, 0xFF475569, 0xFF64748B},
             {0xFFFFFFFF, 0xFFFFFFFF, 0xFFEDEDED, 0xFFBDBDBD, 0xFFD9D9D9, 0xFF15803D, 0xFF166534, 0xFF000000, 0xFF404040, 0xFF666666},
@@ -100,8 +91,7 @@ final class U {
             if (old == 1) return false;
             if (old == 2) return true;
         }
-        boolean followSys = p.getBoolean("sys", true);
-        if (followSys) {
+        if (p.getBoolean("sys", false)) {
             return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                     == Configuration.UI_MODE_NIGHT_YES;
         }
@@ -110,36 +100,19 @@ final class U {
 
     static void sync(Context c) {
         SharedPreferences p = c.getSharedPreferences("p", 0);
-        if (!p.contains("sys") && !p.contains("lm") && p.contains("theme")) {
-            int old = p.getInt("theme", 0);
-            p.edit().putBoolean("sys", old == 0).putBoolean("lm", old == 1).apply();
+        boolean lm = !isDark(c);
+        int i = Math.max(0, Math.min(PAL.length - 1, p.getInt("athm", 0)));
+        if (lm) {
+            int l = Math.max(-1, Math.min(PAL.length - 1, p.getInt("lthm", -1)));
+            if (l >= 0) i = l;
         }
-        boolean dark = isDark(c);
         hc = p.getBoolean("hc", false);
         hap = p.getBoolean("hap", true);
-        int darkIdx = Math.max(0, Math.min(PAL.length - 1, p.getInt("athm", 12)));
-        int lightRaw = p.getInt("lthm", -1);
-        int idx = (!dark && lightRaw >= 0 && lightRaw < PAL.length) ? lightRaw : darkIdx;
-        theme(idx, !dark);
-    }
-
-    static void theme(int i, boolean lm) {
-        i = Math.max(0, Math.min(PAL.length - 1, i));
-        int[] p = (lm ? PAL_L : PAL)[i];
-        light = lm;
-        DARK = !lm;
-        term = i == 1;
-        BG = p[0]; CARD = p[1]; CARD_HI = p[2]; STROKE = p[3]; DIVIDER = p[4];
-        SEG_BG = lm ? blend(p[0], p[3], 0.35f) : blend(p[0], 0xFF000000, 0.35f);
-        ACCENT = p[5]; ACCENT_SOFT = (p[5] & 0xFFFFFF) | (lm ? 0x1A000000 : 0x26000000);
-        ACCENT_TXT = p[6];
-        ACCENT_ON = lm ? 0xFFFFFFFF : 0xFF06281E;
-        WARN_BG = lm ? 0x1AF59E0B : 0x26F59E0B;
-        WARN_STROKE = lm ? 0x4DF59E0B : 0x66F59E0B;
-        WARN_TXT = lm ? 0xFF92400E : 0xFFFBBF24;
-        TXT = p[7]; TXT_DIM = p[8]; TXT_MUTED = p[9];
-        RIPPLE = lm ? 0x16000000 : 0x26FFFFFF;
-        if (hc) { STROKE = DIVIDER = TXT_DIM = TXT_MUTED = TXT; }
+        theme(i, lm);
+        if (c instanceof Activity) {
+            ((Activity) c).setTheme(lm ? android.R.style.Theme_DeviceDefault_Light_NoActionBar
+                    : android.R.style.Theme_DeviceDefault_NoActionBar);
+        }
     }
 
     /** Darkens pale colours so they stay readable on a light background. */
@@ -147,97 +120,35 @@ final class U {
         return light && Color.luminance(c) > 0.2f ? blend(c, 0xFF000000, 0.4f) : c;
     }
 
-    static void applySystemBars(Activity a) {
-        sync(a);
-        try {
-            a.getWindow().setStatusBarColor(BG);
-            a.getWindow().setNavigationBarColor(BG);
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController ic = a.getWindow().getInsetsController();
-                if (ic != null) {
-                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                    ic.setSystemBarsAppearance(light ? mask : 0, mask);
-                }
-            } else {
-                View decor = a.getWindow().getDecorView();
-                int flags = decor.getSystemUiVisibility();
-                int l = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                if (Build.VERSION.SDK_INT >= 26) l |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                decor.setSystemUiVisibility(light ? (flags | l) : (flags & ~l));
-            }
-        } catch (Throwable ignored) {}
+    /** Status and navigation bar colour, with dark icons in light mode. */
+    static void bars(android.view.Window w) {
+        w.setStatusBarColor(BG);
+        w.setNavigationBarColor(BG);
+        int f = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        View d = w.getDecorView();
+        d.setSystemUiVisibility(light ? d.getSystemUiVisibility() | f : d.getSystemUiVisibility() & ~f);
     }
 
-    static int dp(Context c, float dp) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, c.getResources().getDisplayMetrics()));
+    static void applySystemBars(Activity a) { bars(a.getWindow()); }
+
+    static void theme(int i, boolean lm) {
+        i = Math.max(0, Math.min(PAL.length - 1, i));
+        int[] p = (lm ? PAL_L : PAL)[i];
+        light = lm;
+        DARK = !lm;
+        ON_ACCENT = lm ? 0xFFFFFFFF : 0xFF06281E;
+        ACCENT_ON = ON_ACCENT;
+        WARN_TXT = lm ? 0xFF92400E : 0xFFFBBF24;
+        term = i == 1;
+        BG = p[0]; CARD = p[1]; CARD_HI = p[2]; STROKE = p[3]; DIVIDER = p[4];
+        ACCENT = p[5]; ACCENT_SOFT = (p[5] & 0xFFFFFF) | 0x26000000; ACCENT_TXT = p[6];
+        TXT = p[7]; TXT_DIM = p[8]; TXT_MUTED = p[9];
+        SEG_BG = blend(BG, CARD_HI, 0.6f);
+        if (hc) { STROKE = DIVIDER = TXT_DIM = TXT_MUTED = TXT; }
     }
 
-    static Typeface font(boolean bold) {
-        if (term) return Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL);
-        return bold ? Typeface.create("sans-serif-medium", Typeface.BOLD) : Typeface.DEFAULT;
-    }
-
-    static GradientDrawable round(int fill, int stroke, float rPx) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(rPx);
-        if (hc) d.setStroke(3, stroke == 0 ? STROKE : stroke | 0xFF000000);
-        else if (stroke != 0) d.setStroke(Math.max(1, Math.round(android.content.res.Resources.getSystem().getDisplayMetrics().density)), stroke);
-        return d;
-    }
-
-    static GradientDrawable heroBg(Context c, int accent) {
-        int top = blend(DARK ? CARD_HI : CARD, accent, DARK ? 0.14f : 0.08f);
-        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{top, CARD});
-        d.setCornerRadius(dp(c, 26));
-        d.setStroke(dp(c, hc ? 2 : 1), hc ? STROKE : blend(STROKE, accent, DARK ? 0.28f : 0.20f));
-        return d;
-    }
-
-    static Drawable ripple(Context c, int fill, int stroke, float rDp) {
-        GradientDrawable base = round(fill, stroke, dp(c, rDp));
-        GradientDrawable mask = round(0xFFFFFFFF, 0, dp(c, rDp));
-        return new RippleDrawable(ColorStateList.valueOf(RIPPLE), base, mask);
-    }
-
-    static void tap(View v) { if (hap && v != null) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); }
-
-    static void tick(View v) {
-        if (!hap || v == null) return;
-        v.performHapticFeedback(Build.VERSION.SDK_INT >= 30 ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.LONG_PRESS);
-    }
-
-    /** Captures a snapshot of the current screen, runs `rebuild`, and circles the new theme outward from `src`. */
-    static void reveal(Activity a, View src, Runnable rebuild) {
-        final ViewGroup decor = (ViewGroup) a.getWindow().getDecorView();
-        View content = decor.findViewById(android.R.id.content);
-        if (content == null || content.getWidth() == 0 || src == null) { rebuild.run(); return; }
-        Bitmap bm = Bitmap.createBitmap(content.getWidth(), content.getHeight(), Bitmap.Config.ARGB_8888);
-        content.draw(new Canvas(bm));
-        final ImageView old = new ImageView(a);
-        old.setImageBitmap(bm);
-        int[] cl = new int[2], sl = new int[2];
-        content.getLocationInWindow(cl);
-        src.getLocationInWindow(sl);
-        int cx = sl[0] - cl[0] + src.getWidth() / 2;
-        int cy = sl[1] - cl[1] + src.getHeight() / 2;
-        rebuild.run();
-        View fresh = decor.findViewById(android.R.id.content);
-        decor.addView(old, new ViewGroup.LayoutParams(content.getWidth(), content.getHeight()));
-        old.setX(cl[0]);
-        old.setY(cl[1]);
-        float r = (float) Math.hypot(Math.max(cx, fresh.getWidth() - cx), Math.max(cy, fresh.getHeight() - cy));
-        Animator an = ViewAnimationUtils.createCircularReveal(fresh, cx, cy, 0, r);
-        an.setDuration(420);
-        an.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator x) { decor.removeView(old); }
-        });
-        an.start();
-    }
-
-    /** Shrinks its content to fit the screen height; if that would go below 80%, scrolls instead. */
-    static class FitScroll extends ScrollView {
+    /** Shrinks its content to fit the screen height. If that would take it below 80%, it stays full size and scrolls. */
+    static class FitScroll extends android.widget.ScrollView {
         final Fit fit;
         FitScroll(Context c) { super(c); fit = new Fit(c); addView(fit); }
 
@@ -251,7 +162,7 @@ final class U {
         int avail;
         boolean free;
         private float s = 1;
-        IntConsumer stretch;
+        java.util.function.IntConsumer stretch;
         Fit(Context c) { super(c); }
 
         private int measureAt(int w) {
@@ -344,16 +255,51 @@ final class U {
         }
     }
 
-    /** A round 0-60 minute dial, like a clock face. */
+    static Typeface font(boolean bold) {
+        return term ? Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL) : bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+    }
+
+    static final int WARN_BG = 0x26F59E0B;
+    static final int WARN_STROKE = 0x66F59E0B;
+    static int WARN_TXT = 0xFFFBBF24;
+    static int TXT = 0xFFF1F5F9;
+    static int TXT_DIM = 0xFF94A3B8;
+    static int TXT_MUTED = 0xFF64748B;
+
+    static int dp(Context c, float dp) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, c.getResources().getDisplayMetrics()));
+    }
+
+    static GradientDrawable round(int fill, int stroke, float rPx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(rPx);
+        if (hc) d.setStroke(3, stroke == 0 ? STROKE : stroke | 0xFF000000);
+        else if (stroke != 0) d.setStroke(Math.max(1, Math.round(android.content.res.Resources.getSystem().getDisplayMetrics().density)), stroke);
+        return d;
+    }
+
+    static GradientDrawable heroBg(Context c, int accent) {
+        int blended = blend(CARD_HI, accent, 0.16f);
+        GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{blended, CARD});
+        d.setCornerRadius(dp(c, 22));
+        d.setStroke(dp(c, hc ? 2 : 1), hc ? STROKE : blend(STROKE, accent, 0.30f));
+        return d;
+    }
+
+    static Drawable ripple(Context c, int fill, int stroke, float rDp) {
+        GradientDrawable base = round(fill, stroke, dp(c, rDp));
+        GradientDrawable mask = round(0xFFFFFFFF, 0, dp(c, rDp));
+        return new RippleDrawable(ColorStateList.valueOf(light ? 0x22000000 : 0x33FFFFFF), base, mask);
+    }
+
+    /** A round 0-60 minute dial, like a clock face: drag the handle round; one lap is an hour. */
     static class Dial extends View {
         int v;
-        final IntConsumer on;
+        final java.util.function.IntConsumer on;
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        Dial(Context c, int start, IntConsumer on) {
-            super(c); v = start; this.on = on; setHapticFeedbackEnabled(true);
-            p.setStrokeCap(Paint.Cap.ROUND); p.setTextAlign(Paint.Align.CENTER);
-        }
+        Dial(Context c, int start, java.util.function.IntConsumer on) { super(c); v = start; this.on = on; setHapticFeedbackEnabled(true); p.setStrokeCap(Paint.Cap.ROUND); p.setTextAlign(Paint.Align.CENTER); }
 
         @Override protected void onMeasure(int w, int h) { int s = dp(getContext(), 240); setMeasuredDimension(s, s); }
 
@@ -385,15 +331,51 @@ final class U {
             float m = getWidth() / 2f;
             int n = Math.round((float) (Math.atan2(e.getX() - m, m - e.getY()) / Math.PI * 30 + 60)) % 60;
             if (v > 50 && n < 10) n = 60; else if (v < 10 && n > 50) n = 0;
-            if (n != v) {
-                v = n; invalidate();
-                if (hap) performHapticFeedback(Build.VERSION.SDK_INT >= 34
-                        ? (n % 5 == 0 ? HapticFeedbackConstants.SEGMENT_TICK : HapticFeedbackConstants.SEGMENT_FREQUENT_TICK)
-                        : HapticFeedbackConstants.CLOCK_TICK);
-                on.accept(n);
-            }
+            if (n != v) { v = n; invalidate(); if (hap) performHapticFeedback(Build.VERSION.SDK_INT >= 34 ? (n % 5 == 0 ? HapticFeedbackConstants.SEGMENT_TICK : HapticFeedbackConstants.SEGMENT_FREQUENT_TICK) : HapticFeedbackConstants.CLOCK_TICK); on.accept(n); }
             return true;
         }
+    }
+
+    /** The Haptics switch in Settings; off silences every tick. */
+    static boolean hap = true;
+
+    /** Light tick for a button press. */
+    static void tap(View v) { if (hap) v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); }
+
+    static void tick(View v) { if (hap) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); }
+
+    /** Tick for a switch flip. */
+    static void tog(View v, boolean on) {
+        if (hap) v.performHapticFeedback(Build.VERSION.SDK_INT >= 34
+                ? (on ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.TOGGLE_OFF)
+                : HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    /** Circular reveal over a snapshot of the old screen. */
+    static void reveal(Activity a, View src, Runnable swap) {
+        ViewGroup decor = (ViewGroup) a.getWindow().getDecorView();
+        View content = a.findViewById(android.R.id.content);
+        int w = decor.getWidth(), h = decor.getHeight();
+        if (w == 0 || h == 0 || Settings.Global.getFloat(a.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) { swap.run(); return; }
+        int[] s = new int[2], c = new int[2];
+        src.getLocationInWindow(s);
+        content.getLocationInWindow(c);
+        int cx = s[0] - c[0] + src.getWidth() / 2, cy = s[1] - c[1] + src.getHeight() / 2;
+        ImageView old = new ImageView(a);
+        try {
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+            decor.draw(new Canvas(b));
+            old.setImageBitmap(b);
+        } catch (Throwable t) { swap.run(); return; }
+        decor.addView(old, 0, new ViewGroup.LayoutParams(-1, -1));
+        swap.run();
+        float r = (float) Math.hypot(Math.max(cx, content.getWidth() - cx), Math.max(cy, content.getHeight() - cy));
+        Animator an = ViewAnimationUtils.createCircularReveal(content, cx, cy, 0, r);
+        an.setDuration(450);
+        an.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator x) { decor.removeView(old); }
+        });
+        an.start();
     }
 
     static int blend(int base, int overlay, float ratio) {
@@ -408,7 +390,7 @@ final class U {
         v.setText(s);
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         v.setTextColor(color);
-        if (bold || term) v.setTypeface(font(bold));
+        v.setTypeface(font(bold));
         return v;
     }
 
@@ -420,26 +402,25 @@ final class U {
     static TextView pill(Context c, String s, int bg, int stroke, int txtColor, float sp) {
         TextView v = txt(c, s, sp, txtColor, true);
         v.setBackground(round(bg, stroke, dp(c, 99)));
-        v.setPadding(dp(c, 11), dp(c, 5), dp(c, 11), dp(c, 5));
+        v.setPadding(dp(c, 10), dp(c, 4), dp(c, 10), dp(c, 4));
         return v;
     }
 
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(round(CARD, STROKE, dp(c, 22)));
-        if (!DARK) l.setElevation(dp(c, 1.5f));
+        l.setBackground(round(CARD, STROKE, dp(c, 18)));
         return l;
     }
 
-    static View divider(Context c) { return divider(c, 18); }
+    static View divider(Context c) { return divider(c, 16); }
 
     static View divider(Context c, int leftDp) {
         View v = new View(c);
         v.setBackgroundColor(DIVIDER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(c, 1)));
         lp.leftMargin = dp(c, leftDp);
-        lp.rightMargin = dp(c, 18);
+        lp.rightMargin = dp(c, 16);
         v.setLayoutParams(lp);
         return v;
     }
@@ -447,11 +428,11 @@ final class U {
     static void styleSwitch(Switch sw) {
         ColorStateList thumb = new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{0xFFFFFFFF, 0xFFFFFFFF}
+                new int[]{0xFFFFFFFF, 0xFF94A3B8}
         );
         ColorStateList track = new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{ACCENT, DARK ? 0xFF39393D : 0xFFD1D5DB}
+                new int[]{ACCENT, light ? 0xFFCBD5E1 : 0xFF334155}
         );
         sw.setThumbTintList(thumb);
         sw.setTrackTintList(track);
@@ -459,9 +440,9 @@ final class U {
     }
 
     static TextView sectionLabel(Context c, String title) {
-        TextView v = txt(c, title.toUpperCase(Locale.ROOT), 11.5f, ACCENT_TXT, true);
+        TextView v = txt(c, title.toUpperCase(java.util.Locale.ROOT), 11.5f, ACCENT_TXT, true);
         v.setLetterSpacing(0.08f);
-        v.setPadding(dp(c, 10), dp(c, 24), dp(c, 10), dp(c, 8));
+        v.setPadding(dp(c, 6), dp(c, 22), dp(c, 6), dp(c, 8));
         v.setTag(title);
         return v;
     }
@@ -473,11 +454,11 @@ final class U {
     }
 
     static TextView actionBtn(Context c, String label, boolean primary, View.OnClickListener onClick) {
-        TextView b = txt(c, label, 14.5f, primary ? ACCENT_ON : TXT, true);
+        TextView b = txt(c, label, 14f, primary ? ON_ACCENT : TXT, true);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(c, 18), dp(c, 14), dp(c, 18), dp(c, 14));
-        b.setBackground(ripple(c, primary ? ACCENT : (DARK ? CARD_HI : SEG_BG), primary ? 0 : STROKE, 16));
-        b.setOnClickListener(v -> { tap(v); onClick.onClick(v); });
+        b.setPadding(dp(c, 16), dp(c, 13), dp(c, 16), dp(c, 13));
+        b.setBackground(ripple(c, primary ? ACCENT : CARD_HI, primary ? 0 : STROKE, 14));
+        b.setOnClickListener(onClick);
         return b;
     }
 }
