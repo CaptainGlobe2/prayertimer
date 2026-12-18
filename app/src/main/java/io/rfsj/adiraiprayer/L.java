@@ -29,6 +29,7 @@ public class L extends Service {
     private final Handler h = new Handler(Looper.getMainLooper());
     private MediaPlayer mp;
     private PowerManager.WakeLock wl;
+    private Intent page;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -49,11 +50,13 @@ public class L extends Service {
         nm.deleteNotificationChannel("ringing");
         nm.cancel(M.ALERT); // clear any prior alert so fullScreenIntent always re-triggers cleanly
 
-        Intent page = new Intent(this, K.class)
+        page = new Intent(this, K.class)
                 .putExtra("t", title)
                 .putExtra("x", text)
                 .putExtra("c", color)
                 .putExtra("r", ring)
+                .putExtra("m", max)
+                .putExtra("s", System.currentTimeMillis())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
 
         try {
@@ -115,7 +118,7 @@ public class L extends Service {
 
     private void play(boolean ring) {
         Uri[] uris = ring
-                ? new Uri[]{Settings.System.DEFAULT_ALARM_ALERT_URI, Settings.System.DEFAULT_RINGTONE_URI, Settings.System.DEFAULT_NOTIFICATION_URI}
+                ? new Uri[]{M.alarmSound(this), Settings.System.DEFAULT_ALARM_ALERT_URI, Settings.System.DEFAULT_RINGTONE_URI, Settings.System.DEFAULT_NOTIFICATION_URI}
                 : new Uri[]{Settings.System.DEFAULT_NOTIFICATION_URI, Settings.System.DEFAULT_RINGTONE_URI, Settings.System.DEFAULT_ALARM_ALERT_URI};
         for (Uri u : uris) {
             if (u == null) continue;
@@ -141,6 +144,7 @@ public class L extends Service {
     }
 
     private void finishAlert() {
+        if (M.on(this, "asn", false) && page != null) { M.snooze(this, page); return; }
         silence();
         K.closeCurrent();
         try { stopForeground(Service.STOP_FOREGROUND_REMOVE); } catch (Exception ignored) {}

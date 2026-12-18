@@ -12,6 +12,11 @@ public class T extends BroadcastReceiver {
         M.ensureTimes(app);
         String a = i.getAction();
         if (M.STOP.equals(a)) { M.stopAlert(app); return; }
+        if (M.SNOOZE.equals(a)) {
+            M.alert(app, i.getStringExtra("t"), i.getStringExtra("x"), i.getIntExtra("c", 0),
+                    i.getBooleanExtra("r", true), i.getLongExtra("m", 30000));
+            return;
+        }
         if (M.TEST.equals(a)) {
             app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "adirai:test").acquire(15000);
             M.cancelNote(app);
@@ -50,19 +55,23 @@ public class T extends BroadcastReceiver {
                 if (!third && M.on(app, "ti", true) && iqAt > now)
                     M.note(app, n + " Iqamah", "Iqamah at " + M.fmt(app, P.hm(iqAt)), iqAt, iqAt - now, M.col(p));
                 else M.cancelNote(app);
-                if (fresh && (third ? M.on(app, "l3r", false) : M.on(app, "az", true))) {
+                if (fresh && (third ? M.on(app, "l3r", false) : M.on(app, "az", true) && M.prayerOn(app, p))) {
                     M.alert(app, third ? "Last third of the night" : n + " Azaan",
                             third ? "It has started" : "Iqamah at " + M.fmt(app, P.hm(iqAt)), M.col(p),
                             M.rings(app, "azr"), third ? 30000 : iqAt - now);
                 }
             } else if (k == 4) {
                 long left = iqAt - now;
-                if (fresh && left > 0 && M.beforeIq(app) > 0) {
+                if (fresh && left > 0 && M.beforeIq(app) > 0 && M.prayerOn(app, p)) {
                     M.alert(app, n + " Iqamah in " + Math.max(1, Math.round(left / 60000f)) + " min",
                             "Iqamah at " + M.fmt(app, P.hm(iqAt)), M.col(p), M.rings(app, "rir"), left);
                 }
             } else if (k == 5) {
                 M.stopAlert(app);
+                M.cancelNote(app);
+                if (fresh && !third && M.on(app, "iqa", false) && M.prayerOn(app, p)) {
+                    M.alert(app, n + " Iqamah", "Iqamah is now", M.col(p), M.rings(app, "iqar"), 30000);
+                }
             } else if (k == 6) {
                 M.dndOn(app, target + M.val(app, "dnda", 35, 1, 120) * 60000L);
             } else if (k == 7) {

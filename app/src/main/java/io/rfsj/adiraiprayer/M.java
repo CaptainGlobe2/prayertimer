@@ -57,11 +57,13 @@ public class M extends Activity {
     static final String EVT = "io.rfsj.adiraiprayer.EVT";
     static final String EVT_RING = "io.rfsj.adiraiprayer.EVT_RING";
     static final String STOP = "io.rfsj.adiraiprayer.STOP";
+    static final String SNOOZE = "io.rfsj.adiraiprayer.SNOOZE";
     static final String TEST = "io.rfsj.adiraiprayer.TEST";
     static final String MINUTE = "io.rfsj.adiraiprayer.MINUTE";
     static final long STALE = 15 * 60000L;
     static final int RING_SLOTS = 12;
     static final int WATCHDOG_JOB = 77;
+    static final int PICK_SOUND = 7;
     static final int NOTE = 100;
     static final int ALERT = 101;
 
@@ -92,7 +94,7 @@ public class M extends Activity {
     TextView tomorrowTime, l3Time, l3Left, footerText;
 
     // Reminder card on the main screen
-    View riChipsRow, azSoundRow, riSoundRow; // the sound rows live in Settings
+    View riChipsRow, azSoundRow, riSoundRow, iqSoundRow; // the sound rows live in Settings
     boolean setupAfterNotif, awaitingBattery;
     TextView[] riChips = new TextView[4];
     static final int[] RI_PRESETS = {5, 10, 15};
@@ -122,6 +124,9 @@ public class M extends Activity {
         for (int i = 0; i < 5; i++) a[i] = iq(c, i);
         return a;
     }
+
+    /** True when alerts for prayer `i` (0..4) are enabled. */
+    static boolean prayerOn(Context c, int i) { return (sp(c).getInt("pm", 31) >> i & 1) == 1; }
 
     /** Minutes of warning before iqamah, or 0 when that reminder is switched off. */
     static int beforeIq(Context c) { return on(c, "ri", true) ? val(c, "rim", 5, 1, 60) : 0; }
@@ -162,7 +167,7 @@ public class M extends Activity {
     static int ringReq(long fireAt, int kind, int idx) {
         long mins = fireAt / 60000L;
         int slotInWeek = (int) ((mins % 10080L + 10080L) % 10080L);
-        return 1000 + slotInWeek * 12 + (idx % 6) * 2 + (kind == 4 ? 1 : 0);
+        return 1000 + slotInWeek * 18 + (idx % 6) * 3 + (kind == 5 ? 2 : kind == 4 ? 1 : 0);
     }
 
     private static void cancelReq(Context c, AlarmManager am, int req) {
@@ -201,15 +206,19 @@ public class M extends Activity {
         ensureTimes(c);
         long now = System.currentTimeMillis();
         long rk = sp(c).getLong("rk", now * 8 + 7);
-        boolean az = on(c, "az", true), l3r = on(c, "l3r", false);
+        int pm = sp(c).getInt("pm", 31);
+        int azMask = on(c, "az", true) ? pm : 0;
+        int iqMask = on(c, "iqa", false) ? pm : 0;
+        boolean l3r = on(c, "l3r", false);
         int biq = beforeIq(c);
+        int beforeMask = biq > 0 ? pm : 0;
         int[] iqs = iqAll(c);
         List<String> l = lines(c);
-        List<long[]> events = P.upcomingRings(l, rk, az, l3r, iqs, biq, RING_SLOTS);
+        List<long[]> events = P.upcomingRings(l, rk, azMask, l3r, iqMask, iqs, biq, beforeMask, RING_SLOTS);
         while (!events.isEmpty() && events.get(0)[0] < now - STALE) {
             long[] skipped = events.get(0);
             rk = P.key(skipped[0], (int) skipped[1]);
-            events = P.upcomingRings(l, rk, az, l3r, iqs, biq, RING_SLOTS);
+            events = P.upcomingRings(l, rk, azMask, l3r, iqMask, iqs, biq, beforeMask, RING_SLOTS);
         }
         AlarmManager am = c.getSystemService(AlarmManager.class);
         if (!on(c, "req_mig", false)) {
@@ -217,7 +226,7 @@ public class M extends Activity {
             sp(c).edit().putBoolean("req_mig", true).commit();
             force = true;
         }
-        String sig = az + "," + l3r + "," + biq + "," + Arrays.toString(iqs);
+        String sig = azMask + "," + l3r + "," + iqMask + "," + biq + "," + beforeMask + "," + Arrays.toString(iqs);
         if (!sig.equals(sp(c).getString("sig", ""))) force = true;
 
         int[] reqs = new int[events.size()];
@@ -267,7 +276,9 @@ public class M extends Activity {
         if (!events.isEmpty()) {
             long[] first = events.get(0);
             String name = first[2] == 5 ? "Last third" : P.nameAt((int) first[2], first[3]);
-            String label = first[1] == 4 ? name + " Iqamah" : (first[2] == 5 ? name : name + " Azaan");
+            String label = first[1] == 5 ? name + " Iqamah now"
+                    : first[1] == 4 ? name + " Iqamah"
+                    : (first[2] == 5 ? name : name + " Azaan");
             ed.putLong("nra", first[0]).putString("nrn", label).putInt("nrq", reqs[0]).commit();
         } else {
             ed.remove("nra").remove("nrn").remove("nrq").commit();
@@ -307,7 +318,10 @@ public class M extends Activity {
         boolean dnd = on(c, "dnd", false);
         long b = dnd ? val(c, "dndb", 5, 1, 120) * 60000L : 0;
         long a = dnd ? val(c, "dnda", 35, 1, 120) * 60000L : 0;
-        long[] e = P.nextSilent(lines(c), sk, pre(c), on(c, "l3r", false), !on(c, "az", true), b, a, iqAll(c));
+        int pm = sp(c).getInt("pm", 31);
+        int azMask = on(c, "az", true) ? pm : 0;
+        int iqMask = on(c, "iqa", false) ? pm : 0;
+        long[] e = P.nextSilent(lines(c), sk, pre(c), on(c, "l3r", false), azMask, iqMask, b, a, iqAll(c));
         long at;
         Intent i = new Intent(c, T.class).setAction(EVT);
         if (e != null) {
@@ -417,8 +431,14 @@ public class M extends Activity {
     }
 
     // ---------- built-in reminder alarm ----------
-    /** Sound choice of one reminder ("azr" = at azaan, "rir" = before iqamah): true = alarm, false = single sound. */
+    /** Sound choice of one reminder ("azr", "rir", "iqar"): true = alarm, false = single sound. */
     static boolean rings(Context c, String key) { return on(c, key, on(c, "ring", true)); }
+
+    /** Custom alarm tone picked by the user, or the device's default alarm alert. */
+    static Uri alarmSound(Context c) {
+        String s = sp(c).getString("snd", null);
+        return s == null ? Settings.System.DEFAULT_ALARM_ALERT_URI : Uri.parse(s);
+    }
 
     /** Rings with the alarm sound until stopped (30 s at most, and never past maxRingMs), or sounds once. */
     static void alert(Context c, String title, String text, int color, boolean ring, long maxRingMs) {
@@ -432,6 +452,22 @@ public class M extends Activity {
         }
     }
 
+    /** Silences the alert and rings it again after the snooze time, unless that would be past its own end. */
+    static void snooze(Context c, Intent i) {
+        long now = System.currentTimeMillis(), at = now + val(c, "snz", 5, 1, 60) * 60000L;
+        long left = i.getLongExtra("s", now) + i.getLongExtra("m", 30000) - at;
+        boolean ring = i.getBooleanExtra("r", true);
+        stopAlert(c);
+        if (left < 10000) return;
+        PendingIntent pi = PendingIntent.getBroadcast(c, 7, new Intent(c, T.class).setAction(SNOOZE)
+                .putExtra("t", i.getStringExtra("t")).putExtra("x", i.getStringExtra("x"))
+                .putExtra("c", i.getIntExtra("c", 0)).putExtra("r", ring).putExtra("m", left),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        AlarmManager am = c.getSystemService(AlarmManager.class);
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, open(c)), pi);
+        else set(c, at, pi);
+    }
+
     static PendingIntent stopIntent(Context c) {
         return PendingIntent.getBroadcast(c, 5, new Intent(c, T.class).setAction(STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -442,11 +478,15 @@ public class M extends Activity {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.deleteNotificationChannel("alarm");
         nm.deleteNotificationChannel("beep");
-        String id = ring ? "alarm_nv" : "beep_nv";
+        // A channel's sound cannot be changed once created, so each picked sound gets its own channel.
+        Uri snd = ring ? alarmSound(c) : Settings.System.DEFAULT_NOTIFICATION_URI;
+        if (snd == null) snd = Settings.System.DEFAULT_RINGTONE_URI;
+        Uri defAlarm = Settings.System.DEFAULT_ALARM_ALERT_URI;
+        String id = !ring ? "beep_nv" : (defAlarm != null && defAlarm.equals(snd)) ? "alarm_nv" : "alarm_nv_" + snd.hashCode();
+        if (ring) for (NotificationChannel old : nm.getNotificationChannels())
+            if (old.getId().startsWith("alarm_nv") && !old.getId().equals(id)) nm.deleteNotificationChannel(old.getId());
         NotificationChannel ch = new NotificationChannel(id, ring ? "Prayer alarm (sound only)" : "Prayer alert (single sound)",
                 NotificationManager.IMPORTANCE_HIGH);
-        android.net.Uri snd = ring ? Settings.System.DEFAULT_ALARM_ALERT_URI : Settings.System.DEFAULT_NOTIFICATION_URI;
-        if (snd == null) snd = Settings.System.DEFAULT_RINGTONE_URI;
         ch.setSound(snd,
                 new AudioAttributes.Builder()
                         .setUsage(ring ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
@@ -1268,12 +1308,24 @@ public class M extends Activity {
         sndCard.addView(U.divider(this));
         riSoundRow = segmentedRow("rir", rings(this, "rir"), "Before Iqamah", "Alarm", "Single");
         sndCard.addView(riSoundRow);
+        sndCard.addView(U.divider(this));
+        iqSoundRow = segmentedRow("iqar", rings(this, "iqar"), "At Iqamah time", "Alarm", "Single");
+        sndCard.addView(iqSoundRow);
         TextView sndHint = U.txt(this, "Alarm rings on the alarm volume until you tap Stop (30 seconds at most). "
-                + "Single plays one notification sound. Nothing sounds at iqamah time itself. "
-                + "Turn each reminder on or off on the main screen.", 12f, U.TXT_DIM, false);
+                + "Single plays one notification sound. Turn each reminder on or off on the main screen or under Iqamah.", 12f, U.TXT_DIM, false);
         sndHint.setPadding(U.dp(this, 16), 0, U.dp(this, 16), U.dp(this, 13));
         sndCard.addView(sndHint);
+        sndCard.addView(U.divider(this));
+        sndCard.addView(soundPickRow());
         f.addView(sndCard);
+
+        // 2b. Alarm screen
+        f.addView(U.sectionLabel(this, "Alarm Screen"));
+        LinearLayout snzCard = U.card(this);
+        snzCard.addView(stepperRow("snz", 5, 1, 60, "Snooze time", "Minutes before the alarm rings again"));
+        snzCard.addView(U.divider(this));
+        snzCard.addView(switchRow("asn", false, "Auto-snooze", "If nobody acts, the alarm snoozes itself when it stops, until the iqamah"));
+        f.addView(snzCard);
 
         // 3. Pre-Azaan Countdown
         f.addView(U.sectionLabel(this, "Pre-Azaan Countdown"));
@@ -1290,6 +1342,8 @@ public class M extends Activity {
         f.addView(U.sectionLabel(this, "Iqamah (After Azaan)"));
         LinearLayout iqCard = U.card(this);
         iqCard.addView(switchRow("ti", true, "Iqamah countdown notification", "Counts down from azaan to iqamah"));
+        iqCard.addView(U.divider(this));
+        iqCard.addView(switchRow("iqa", false, "At Iqamah time", "Alerts when jama'ah begins"));
         iqCard.addView(U.divider(this));
         iqCard.addView(iqBox());
         f.addView(iqCard);
@@ -1737,6 +1791,41 @@ public class M extends Activity {
         return r;
     }
 
+    /** Current alarm sound; tapping warns about azaan audio, then opens the phone's own picker. */
+    View soundPickRow() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.VERTICAL);
+        r.setPadding(U.dp(this, 16), U.dp(this, 13), U.dp(this, 16), U.dp(this, 13));
+        r.setBackground(U.ripple(this, 0, 0, 12));
+        r.addView(U.txt(this, "Alarm sound", 14.5f, U.TXT, false));
+        Uri cur = alarmSound(this);
+        android.media.Ringtone t = cur != null ? android.media.RingtoneManager.getRingtone(this, cur) : null;
+        r.addView(U.txt(this, (t == null ? "Default" : t.getTitle(this)) + "  \u203A", 12f, U.ACCENT_TXT, true));
+        r.setOnClickListener(v -> {
+            U.tap(v);
+            new AlertDialog.Builder(this)
+                    .setTitle("Please avoid azaan sounds")
+                    .setMessage("The alarm may ring in places such as a restroom or inside a masjid, where playing the azaan is not recommended. Pick an ordinary alarm tone.")
+                    .setPositiveButton("Choose sound", (d, w) -> startActivityForResult(new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, Settings.System.DEFAULT_ALARM_ALERT_URI)
+                            .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, cur), PICK_SOUND))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
+        return r;
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != PICK_SOUND || res != RESULT_OK || data == null) return;
+        Uri u = data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        if (u == null) return;
+        sp(this).edit().putString("snd", u.toString()).apply();
+        themeChanged(true);
+    }
+
     void gates() {
         boolean d = on(this, "dnd", false);
         en(leadRow, on(this, "np", true) || on(this, "l3r", false));
@@ -1744,6 +1833,7 @@ public class M extends Activity {
         en(dndaRow, d);
         en(azSoundRow, on(this, "az", true));
         en(riSoundRow, on(this, "ri", true));
+        if (iqSoundRow != null) en(iqSoundRow, on(this, "iqa", false));
     }
 
     void updatePermBadges() {

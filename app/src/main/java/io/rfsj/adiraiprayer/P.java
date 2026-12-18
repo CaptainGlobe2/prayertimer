@@ -206,9 +206,10 @@ final class P {
     }
 
     /**
-     * Next audible event after `afterKey`: {fireAt, kind (1=azaan/last-third, 4=before-iqamah), idx, prayerTime}, or null.
+     * Next audible event after `afterKey`: {fireAt, kind (1=azaan/last-third, 4=before-iqamah, 5=iqamah), idx, prayerTime}, or null.
+     * `azMask`, `iqMask`, and `beforeMask` are 5-bit per-prayer masks (bit i = prayer i enabled).
      */
-    static long[] nextRing(List<String> lines, long afterKey, boolean ringAz, boolean ringL3, int[] iq, int before) {
+    static long[] nextRing(List<String> lines, long afterKey, int azMask, boolean ringL3, int iqMask, int[] iq, int before, int beforeMask) {
         long[] best = null;
         for (String l : lines) {
             String[] f = l.split(",");
@@ -219,19 +220,20 @@ final class P {
             }
             for (int i = 0; i < 5; i++) {
                 long t = at(d, f[i + 1]);
-                if (ringAz) best = pick(best, t, 1, i, t, afterKey);
-                if (before > 0) best = pick(best, beforeIqamah(t, iq[i], before), 4, i, t, afterKey);
+                if ((azMask >> i & 1) == 1) best = pick(best, t, 1, i, t, afterKey);
+                if (before > 0 && (beforeMask >> i & 1) == 1) best = pick(best, beforeIqamah(t, iq[i], before), 4, i, t, afterKey);
+                if ((iqMask >> i & 1) == 1) best = pick(best, t + iq[i] * 60000L, 5, i, t, afterKey);
             }
         }
         return best;
     }
 
     /** Returns up to `limit` upcoming audible events after `afterKey` (covers ~24-36h of alarms). */
-    static List<long[]> upcomingRings(List<String> lines, long afterKey, boolean ringAz, boolean ringL3, int[] iq, int before, int limit) {
+    static List<long[]> upcomingRings(List<String> lines, long afterKey, int azMask, boolean ringL3, int iqMask, int[] iq, int before, int beforeMask, int limit) {
         List<long[]> out = new ArrayList<>();
         long k = afterKey;
         for (int n = 0; n < limit; n++) {
-            long[] e = nextRing(lines, k, ringAz, ringL3, iq, before);
+            long[] e = nextRing(lines, k, azMask, ringL3, iqMask, iq, before, beforeMask);
             if (e == null) break;
             out.add(e);
             k = key(e[0], (int) e[1]);
@@ -240,9 +242,9 @@ final class P {
     }
 
     /**
-     * Next silent/maintenance event after `afterKey`: {fireAt, kind (0=countdown, 1=silent azaan note, 3=daily refresh, 5=iqamah end, 6/7=DND), idx, prayerTime}, or null.
+     * Next silent/maintenance event after `afterKey`: {fireAt, kind (0=countdown, 1=silent azaan note, 3=daily refresh, 5=silent iqamah, 6/7=DND), idx, prayerTime}, or null.
      */
-    static long[] nextSilent(List<String> lines, long afterKey, long pre, boolean third, boolean silentAz, long dndB, long dndA, int[] iq) {
+    static long[] nextSilent(List<String> lines, long afterKey, long pre, boolean third, int azMask, int iqMask, long dndB, long dndA, int[] iq) {
         long[] best = null;
         for (String l : lines) {
             String[] f = l.split(",");
@@ -255,8 +257,8 @@ final class P {
             for (int i = 0; i < 5; i++) {
                 long t = at(d, f[i + 1]);
                 best = pick(best, t - pre, 0, i, t, afterKey);
-                if (silentAz) best = pick(best, t, 1, i, t, afterKey);
-                best = pick(best, t + iq[i] * 60000L, 5, i, t, afterKey);
+                if ((azMask >> i & 1) == 0) best = pick(best, t, 1, i, t, afterKey);
+                if ((iqMask >> i & 1) == 0) best = pick(best, t + iq[i] * 60000L, 5, i, t, afterKey);
                 if (dndB > 0) {
                     best = pick(best, t - dndB, 6, i, t, afterKey);
                     best = pick(best, t + dndA, 7, i, t, afterKey);
